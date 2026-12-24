@@ -1,3 +1,4 @@
+import { tr } from './i18n.js'
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 
 // Keep the result with the connection so reopening the dashboard doesn't send another request.
@@ -21,7 +22,7 @@ export function useExitIp(state, action) {
     if (!ready.value || geo.value?.busy) return
     const request = { busy:true }
     geo.value = request
-    const result = await window.vpn.diagnose('ip').catch(() => ({ error:'查询失败' }))
+    const result = await window.vpn.diagnose('ip').catch(() => ({ error:tr('查询失败') }))
     // A previous connection may return after the new one.
     if (geo.value === request) geo.value = result
   }

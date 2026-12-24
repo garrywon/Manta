@@ -1,3 +1,4 @@
+const { tr, setLanguage } = require('./language.cjs')
 const { app, shell: desktopShell, BrowserWindow, ipcMain, session, dialog, nativeTheme, clipboard, Menu, Tray, safeStorage, net } = require('electron')
 const { createSubscriptions, download, SubscriptionError } = require('./subscriptions.cjs')
 const { usable } = require('./strategy.mjs')
@@ -191,11 +192,11 @@ async function runVpn(action, value, event) {
     try {
       const options = {
         type: 'question', title: productName, defaultId: 0, cancelId: 0,
-        buttons: ['取消', restartingTun ? '重启内核' : tun ? '开启 TUN' : '恢复备份'],
-        message: restartingTun ? '重启内核会断开当前 TUN 连接并重新请求管理员授权，是否继续？' : tun ? '允许 Manta 创建 TUN 虚拟网卡并接管路由？' : '尝试恢复之前的系统代理？',
+        buttons: [tr('取消'), restartingTun ? tr('重启内核') : tun ? tr('开启 TUN') : tr('恢复备份')],
+        message: restartingTun ? tr('重启内核会断开当前 TUN 连接并重新请求管理员授权，是否继续？') : tun ? tr('允许 Manta 创建 TUN 虚拟网卡并接管路由？') : tr('尝试恢复之前的系统代理？'),
         detail: tun
-          ? '确认后将请求 Windows 管理员授权，仅为 TUN 启动独立内核。将调整系统路由并接管 DNS（223.5.5.5、119.29.29.29），可能中断当前网络、代理或其他 VPN。请先关闭其他 TUN。关闭 TUN 或退出 Manta 时将释放虚拟网卡。'
-          : '仅在系统代理仍指向 Manta 的原端口时恢复。其他程序设置的代理会保留。'
+          ? tr('确认后将请求 Windows 管理员授权，仅为 TUN 启动独立内核。将调整系统路由并接管 DNS（223.5.5.5、119.29.29.29），可能中断当前网络、代理或其他 VPN。请先关闭其他 TUN。关闭 TUN 或退出 Manta 时将释放虚拟网卡。')
+          : tr('仅在系统代理仍指向 Manta 的原端口时恢复。其他程序设置的代理会保留。')
       }
       const result = window.isVisible() && !window.isMinimized()
         ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options)
@@ -208,6 +209,7 @@ async function runVpn(action, value, event) {
 ipcMain.handle('vpn:command', (event, action, value) => runVpn(action, value, event))
 
 function trayNotice(message, error = false) {
+  message = tr(message)
   if (!window || window.isDestroyed() || quitting) return
   if (window.isVisible() && !window.isMinimized()) window.webContents.send('vpn:event', error ? {error:message} : {message})
   else tray?.displayBalloon({title:productName,content:message,noSound:true})
@@ -221,14 +223,14 @@ async function trayVpn(action, value) {
     if (result.error) return trayNotice(result.error,true)
     const {state} = result
     const message = {
-      mode:'已切换至' + ({rule:'规则',global:'全局',direct:'直连'})[state.mode] + '模式。',
-      enable:'系统代理已开启。',disable:'原系统代理已恢复。',
-      tun:state.tun ? 'TUN 已开启。' : 'TUN 已关闭。',
-      start:'本机代理已开启。',stop:'本机代理已关闭。',restart:'Mihomo 内核已重启。'
+      mode:tr('已切换至') + ({rule:tr('规则'),global:tr('全局'),direct:tr('直连')})[state.mode] + tr('模式。'),
+      enable:tr('系统代理已开启。'),disable:tr('原系统代理已恢复。'),
+      tun:state.tun ? tr('TUN 已开启。') : tr('TUN 已关闭。'),
+      start:tr('本机代理已开启。'),stop:tr('本机代理已关闭。'),restart:tr('Mihomo 内核已重启。')
     }[action]
-    trayNotice(message || '已选择「' + state.current.name + '」' +
-      (!state.running ? '，开启代理后使用。' : state.mode === 'direct' ? '，当前仍为直连。' : '。'))
-  } catch { trayNotice('操作未完成，请检查代理状态。',true) }
+    trayNotice(message || tr('已选择「') + (state.current.key==='auto' ? tr('自动选择') : state.current.name) + tr('」') +
+      (!state.running ? tr('，开启代理后使用。') : state.mode === 'direct' ? tr('，当前仍为直连。') : tr('。')))
+  } catch { trayNotice(tr('操作未完成，请检查代理状态。'),true) }
   finally { updateTray() }
 }
 
@@ -240,8 +242,8 @@ async function traySubscription(id) {
     if (result.warning) return trayNotice(result.warning,true)
     const state = vpn.state()
     const previous = state.running && state.current && state.current.subscriptionId!==id
-    trayNotice('已选择「'+subscriptions.active().name+'」'+(previous ? '，切换节点前继续使用原线路。' : '。'))
-  } catch { trayNotice('切换订阅失败。',true) }
+    trayNotice(tr('已选择「')+(id==='auto' ? tr('自动选择') : subscriptions.active().name)+tr('」')+(previous ? tr('，切换节点前继续使用原线路。') : tr('。')))
+  } catch { trayNotice(tr('切换订阅失败。'),true) }
   finally { updateTray() }
 }
 
@@ -261,10 +263,10 @@ function sendWindowState() {
 }
 
 ipcMain.handle('about:open', (event, destination) => {
-  if (!trusted(event) || !window.isVisible()) throw Error('窗口不可用')
+  if (!trusted(event) || !window.isVisible()) throw Error(tr('窗口不可用'))
   if (destination === 'github') return desktopShell.openExternal(homepage)
   if (destination === 'email') return desktopShell.openExternal('mailto:' + author.email)
-  throw Error('未知链接')
+  throw Error(tr('未知链接'))
 })
 
 ipcMain.on('window:action', (event, action) => {
@@ -282,15 +284,15 @@ ipcMain.on('window:action', (event, action) => {
 
 function handle(name, fn) {
   ipcMain.handle(name, async (event, ...args) => {
-    if (!trusted(event)) throw new Error('来源无效')
-    if (busy) throw new Error('上一次操作尚未完成')
+    if (!trusted(event)) throw new Error(tr('来源无效'))
+    if (busy) throw new Error(tr('上一次操作尚未完成'))
     busy = true
     try { return await fn(...args) } finally { busy = false }
   })
 }
 
 handle('network:list', async () => {
-  if (process.platform !== 'win32') throw new Error('仅支持 Windows')
+  if (process.platform !== 'win32') throw new Error(tr('仅支持 Windows'))
   adapters = []
   const result = await run('list.ps1', [], 30000)
   adapters = JSON.parse(result.replace(/^\uFEFF/, ''))
@@ -305,12 +307,13 @@ handle('network:apply', async (id, form) => {
   })
   payload.progress = progress.name
   payload.dark = nativeTheme.shouldUseDarkColors
+  payload.english = trayState.language === 'en'
   const data = Buffer.from(JSON.stringify(payload)).toString('base64')
   try {
     await run('elevate.ps1', ['-Payload', data])
-    return { ok: true, message: '已保留新的网络配置。' }
+    return { ok: true, message: tr('已保留新的网络配置。') }
   } catch (error) {
-    return { ok: false, message: outcomes[error.code] || '无法确认操作结果，请检查 Windows 网络设置。' }
+    return { ok: false, message: outcomes[error.code] || tr('无法确认操作结果，请检查 Windows 网络设置。') }
   } finally {
     progress.close()
   }
@@ -335,8 +338,8 @@ function updateTray() {
     if (window && !window.isDestroyed()) window.setIcon(path.join(__dirname, 'assets', 'manta' + suffix))
     iconMode = variant
   }
-  const mode = connection.tun ? 'TUN 已开启' : connection.system ? '系统代理已开启'
-    : connection.running ? '仅本机代理' : '代理未开启'
+  const mode = connection.tun ? tr('TUN 已开启') : connection.system ? tr('系统代理已开启')
+    : connection.running ? tr('仅本机代理') : tr('代理未开启')
   tray.setToolTip([productName, mode, state.status].filter(Boolean).join(' · '))
   const shortcuts = profileMenu(state, adapters, item => {
     if (state !== trayState || busy || !window || window.isDestroyed()) return
@@ -345,10 +348,10 @@ function updateTray() {
   const active = subscriptions.active()
   const views = subscriptions.views()
   const folders = [
-    ['应用目录',path.dirname(process.execPath)], ['数据目录',app.getPath('userData')],
-    ['内核目录',path.join(root,'core')]
+    [tr('应用目录'),path.dirname(process.execPath)], [tr('数据目录'),app.getPath('userData')],
+    [tr('内核目录'),path.join(root,'core')]
   ].map(([label,folder])=>({label,click:async()=>{
-    if (await desktopShell.openPath(folder)) trayNotice('无法打开'+label+'。',true)
+    if (await desktopShell.openPath(folder)) trayNotice(tr('无法打开')+label+tr('。'),true)
   }}))
   tray.setContextMenu(Menu.buildFromTemplate(trayMenu({
     state:connection, activeId:active?.id, views, shortcuts, folders,
@@ -361,14 +364,14 @@ function updateTray() {
     lightweight, toggleLight() {
       lightweight = !lightweight
       updateTray()
-      trayNotice(lightweight ? '轻量模式已开启，后台流量采样降至每 5 秒一次。' : '轻量模式已关闭。')
+      trayNotice(lightweight ? tr('轻量模式已开启，后台流量采样降至每 5 秒一次。') : tr('轻量模式已关闭。'))
     },
     copyEnv() {
       const {port,running} = vpn.state()
-      if (!running || !port) return trayNotice('代理端口未启动。',true)
+      if (!running || !port) return trayNotice(tr('代理端口未启动。'),true)
       const url = 'http://127.0.0.1:' + port
       clipboard.writeText('$env:HTTP_PROXY="' + url + '"\r\n$env:HTTPS_PROXY="' + url + '"')
-      trayNotice('已复制 PowerShell 代理环境变量。')
+      trayNotice(tr('已复制 PowerShell 代理环境变量。'))
     }
   })))
 }
@@ -376,6 +379,7 @@ function updateTray() {
 ipcMain.on('tray:state', (event, state) => {
   if (!trusted(event) || !Array.isArray(state?.groups) || typeof state.status !== 'string') return
   trayState = state
+  setLanguage(state.language)
   updateTray()
 })
 
@@ -437,7 +441,7 @@ else {
     createTray()
   }).catch(error => {
     console.error(error)
-    dialog.showErrorBox('无法启动 ' + productName, error.message)
+    dialog.showErrorBox(tr('无法启动 ') + productName, error.message)
     app.quit()
   })
 }
@@ -448,7 +452,7 @@ app.on('before-quit', event => {
   if (shutdownStarted) return
   shutdownStarted = true
   updates.stop()
-  vpn.shutdown().catch(error => dialog.showErrorBox('请检查 Windows 代理', error.message))
+  vpn.shutdown().catch(error => dialog.showErrorBox(tr('请检查 Windows 代理'), error.message))
     .finally(() => {
       quitting = true
       app.quit()

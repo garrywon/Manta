@@ -1,4 +1,5 @@
 <script setup>
+import { tr } from './i18n.js'
 import { computed, ref, shallowRef, watch } from 'vue'
 import ListDock from './ListDock.vue'
 import { ListFilter } from 'lucide-vue-next'
@@ -15,7 +16,7 @@ const loading = ref(false)
 const error = ref('')
 const index = ref(0)
 const size = 80
-const policies = { DIRECT:'直连', REJECT:'拒绝', GLOBAL:'当前节点' }
+const policies = { DIRECT:tr('直连'), REJECT:tr('拒绝'), GLOBAL:tr('当前节点') }
 const types = computed(() => [...new Set(rows.value.map(r => r.kind))].sort())
 const filtered = computed(() => {
   const term = query.value.trim().toLowerCase()
@@ -45,49 +46,49 @@ watch(plan, async (item, old, onCleanup) => {
     const accepted = new Map(result.indexes.map((n,i) => [n,result.policies[i]]))
     rows.value = result.lines.map((text,i) => {
       const separator = text.indexOf(',')
-      const type = separator < 0 ? '其他' : text.slice(0, separator).trim().toUpperCase()
+      const type = separator < 0 ? tr('其他') : text.slice(0, separator).trim().toUpperCase()
       const policy = accepted.get(i)
       const parts = text.slice(separator+1).split(',').map(part => part.trim())
       const option = parts.at(-1) === 'no-resolve' ? parts.pop() : ''
       const target = parts.length > 1 || type === 'MATCH' ? parts.pop() : ''
       return { number:i+1, text, kind:type, value:parts.join(','), target, option,
-        policy, action:policies[policy] || '未采用' }
+        policy, action:policies[policy] || tr('未采用') }
     })
     if (!types.value.includes(kind.value)) kind.value = ''
-  } catch { if (!stale) error.value = '无法读取本地规则，请重新打开客户端。' }
+  } catch { if (!stale) error.value = tr('无法读取本地规则，请重新打开客户端。') }
   finally { if (!stale) loading.value = false }
 }, { immediate:true })
 </script>
 
 <template>
-  <ListDock v-if="items.length" name="规则" placeholder="搜索规则、域名或策略" v-model:query="query"
-    v-model:index="index" :size="size" :count="filtered.length" unit="条规则" :scrolled="scrolled"
+  <ListDock v-if="items.length" :name="tr('规则')" :placeholder="tr('搜索规则、域名或策略')" v-model:query="query"
+    v-model:index="index" :size="size" :count="filtered.length" :unit="tr('条规则')" :scrolled="scrolled"
     :filtered="!!(kind || chosen)" @clear="kind=chosen=''" @top="emit('top',$event)">
-    <label>订阅<select aria-label="查看订阅规则" :value="plan?.id" @change="chosen=$event.target.value">
+    <label>{{ tr('订阅') }}<select :aria-label="tr('查看订阅规则')" :value="plan?.id" @change="chosen=$event.target.value">
       <option v-for="s in items" :key="s.id" :value="s.id">{{ s.name }}</option>
     </select></label>
-    <label>规则类型<select aria-label="规则类型" v-model="kind">
-      <option value="">全部类型</option>
+    <label>{{ tr('规则类型') }}<select :aria-label="tr('规则类型')" v-model="kind">
+      <option value="">{{ tr('全部类型') }}</option>
       <option v-for="type in types" :key="type">{{ type }}</option>
     </select></label>
   </ListDock>
-  <div v-if="!plan" class="blank"><ListFilter/><p>暂无订阅</p><button class="refresh" @click="emit('import')">去导入订阅</button></div>
-  <p v-else-if="loading || error" class="blank">{{ error || '正在读取规则…' }}</p>
+  <div v-if="!plan" class="blank"><ListFilter/><p>{{ tr('暂无订阅') }}</p><button class="refresh" @click="emit('import')">{{ tr('去导入订阅') }}</button></div>
+  <p v-else-if="loading || error" class="blank">{{ tr(error) || tr('正在读取规则…') }}</p>
   <template v-else>
     <div class="meta">
-      <span>{{ plan.name }} · 共 {{ rows.length }} 条 · 规则模式采用 {{ count }} 条</span>
-      <span v-if="query || kind">筛选结果 {{ filtered.length }} 条</span>
-      <p v-if="legacy">旧版仅保存了转换后的规则。下次更新此订阅后可查看完整列表。</p>
-      <p v-else-if="count < rows.length">不支持的规则和兜底规则之后的条目仅供查看。外部规则集只展示引用。</p>
+      <span>{{ plan.name }} {{ tr('· 共') }} {{ rows.length }} {{ tr('条 · 规则模式采用') }} {{ count }} {{ tr('条') }}</span>
+      <span v-if="query || kind">{{ tr('筛选结果') }} {{ filtered.length }} {{ tr('条') }}</span>
+      <p v-if="legacy">{{ tr('旧版仅保存了转换后的规则。下次更新此订阅后可查看完整列表。') }}</p>
+      <p v-else-if="count < rows.length">{{ tr('不支持的规则和兜底规则之后的条目仅供查看。外部规则集只展示引用。') }}</p>
     </div>
     <div v-if="page.length" class="rule-cards">
       <section v-for="row in page" :key="row.number" class="rule-card" :title="row.text">
         <div><span>#{{ row.number }}</span><strong>{{ row.kind }}</strong><span class="policy" :class="row.policy">{{ row.action }}</span></div>
-        <b :class="{copyable:row.value}">{{ row.value || '其余全部' }}</b>
-        <div>订阅策略 · {{ row.target || '—' }}<span v-if="row.option">{{ row.option }}</span></div>
+        <b :class="{copyable:row.value}">{{ row.value || tr('其余全部') }}</b>
+        <div>{{ tr('订阅策略 ·') }} {{ row.target || '—' }}<span v-if="row.option">{{ row.option }}</span></div>
       </section>
     </div>
-    <p v-else class="blank">{{ rows.length ? '没有匹配的规则' : legacy ? '暂无已保存规则' : '此订阅未提供规则' }}</p>
+    <p v-else class="blank">{{ rows.length ? tr('没有匹配的规则') : legacy ? tr('暂无已保存规则') : tr('此订阅未提供规则') }}</p>
   </template>
 </template>
 

@@ -1,4 +1,5 @@
 <script setup>
+import { tr } from './i18n.js'
 import { computed, ref, watch } from 'vue'
 import { Activity, ArrowDown, ArrowUp, Cpu } from 'lucide-vue-next'
 import { motion } from './motion.js'
@@ -14,11 +15,11 @@ const open = computed({
 watch(()=>props.compact,()=>{ overlayOpen.value=false })
 const history = computed(() => props.stats?.history?.filter(s => props.stats.time - s.time < 62000) || [])
 const peak = computed(() => Math.max(1, ...history.value.flatMap(s => [s.down, s.up])))
-const rows = [
-  {key:'up',label:'上传',icon:ArrowUp},
-  {key:'down',label:'下载',icon:ArrowDown},
-  {key:'memory',label:'内核内存',icon:Cpu}
-]
+const rows = computed(() => [
+  {key:'up',label:tr('上传'),icon:ArrowUp},
+  {key:'down',label:tr('下载'),icon:ArrowDown},
+  {key:'memory',label:tr('内核内存'),icon:Cpu}
+])
 function value(key) {
   if (!props.stats || props.stats.unavailable || (key === 'memory' && !props.stats.memory)) return ['—','']
   return (formatBytes(props.stats[key]) + (key === 'memory' ? '' : '/s')).split(' ')
@@ -61,9 +62,9 @@ function points(key) {
   <div :class="top ? 'traffic-strip' : ['traffic-dock',{compact,expanded:open}]" @keydown.esc="open=false">
     <Transition name="glass">
       <component :is="top ? 'div' : 'button'" v-if="open" :class="top ? 'strip-content' : 'glass-card floating-glass'"
-        :aria-label="top ? '实时流量' : '收起实时流量'" @click="!top && (open=false)"
-        :title="!stats ? '代理未开启' : stats.unavailable ? '正在重试…' : top ? '上传、下载和内核内存' : '点击收起'">
-        <svg class="chart" viewBox="0 0 240 50" role="img" aria-label="最近 60 秒速率" preserveAspectRatio="none">
+        :aria-label="top ? tr('实时流量') : tr('收起实时流量')" @click="!top && (open=false)"
+        :title="!stats ? tr('代理未开启') : stats.unavailable ? tr('正在重试…') : top ? tr('上传、下载和内核内存') : tr('点击收起')">
+        <svg class="chart" viewBox="0 0 240 50" role="img" :aria-label="tr('最近 60 秒速率')" preserveAspectRatio="none">
           <path v-if="!top || !history.length" d="M0 46H240" stroke="var(--line)" />
           <polyline v-for="k in ['up','down']" :key="k" :class="'rate-'+k" :points="points(k)"
             fill="none" stroke="currentColor" stroke-linejoin="round" vector-effect="non-scaling-stroke" />
@@ -75,7 +76,7 @@ function points(key) {
       </component>
     </Transition>
     <Transition name="pulse">
-      <button v-if="!open" class="bubble floating-glass" aria-label="展开实时流量" title="实时流量" @click="open=true">
+      <button v-if="!open" class="bubble floating-glass" :aria-label="tr('展开实时流量')" :title="tr('实时流量')" @click="open=true">
         <Activity :size="19" />
       </button>
     </Transition>

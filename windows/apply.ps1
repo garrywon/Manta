@@ -8,7 +8,7 @@ function Confirm-Network($Card) {
     $form = New-Object Windows.Forms.Form
     $timer = New-Object Windows.Forms.Timer
     try {
-        $form.Text = 'Manta · 确认连接'
+        $form.Text = if ($request.english) { 'Manta · Confirm connection' } else { 'Manta · 确认连接' }
         # A missing icon must never prevent the user from confirming or rolling back.
         try {
             $icon = [Drawing.Icon]::new((Join-Path $PSScriptRoot '..\electron\assets\manta.ico'))
@@ -22,16 +22,20 @@ function Confirm-Network($Card) {
         $form.MinimizeBox = $form.MaximizeBox = $false
         $label = New-Object Windows.Forms.Label
         $label.SetBounds(22,18,420,68)
-        $label.Text = "已更新「$($Card.name)」的配置。请检查网络和代理是否正常。只有点击「保留设置」才会保存本次更改。"
+        $label.Text = if ($request.english) {
+            "Updated $($Card.name). Check your network and proxy, then choose Keep settings to save these changes."
+        } else {
+            "已更新「$($Card.name)」的配置。请检查网络和代理是否正常。只有点击「保留设置」才会保存本次更改。"
+        }
         $count = New-Object Windows.Forms.Label
         $count.SetBounds(22,90,418,30)
         $count.ForeColor = [Drawing.Color]::DarkOrange
         $undo = New-Object Windows.Forms.Button
-        $undo.Text = '立即恢复'
+        $undo.Text = if ($request.english) { 'Revert now' } else { '立即恢复' }
         $undo.DialogResult = 'Cancel'
         $undo.SetBounds(200,143,112,38)
         $keep = New-Object Windows.Forms.Button
-        $keep.Text = '保留设置'
+        $keep.Text = if ($request.english) { 'Keep settings' } else { '保留设置' }
         $keep.DialogResult = 'OK'
         $keep.SetBounds(324,143,112,38)
         $form.CancelButton = $undo
@@ -50,7 +54,7 @@ function Confirm-Network($Card) {
         $timer.Interval = 250
         $timer.Add_Tick({
             $seconds = 60 - [Math]::Floor($watch.Elapsed.TotalSeconds)
-            $count.Text = "$seconds 秒后自动恢复原配置"
+            $count.Text = if ($request.english) { "Reverting in $seconds seconds" } else { "$seconds 秒后自动恢复原配置" }
             if ($seconds -le 0) { $form.Close() }
         })
         $timer.Start()

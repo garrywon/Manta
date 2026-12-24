@@ -1,4 +1,5 @@
 <script setup>
+import { tr } from './i18n.js'
 import { computed } from 'vue'
 
 const props = defineProps({ ms:Number })
@@ -9,7 +10,7 @@ const tone = computed(() => props.ms === null ? 'timeout' :
 
 <template>
   <span v-if="ms === null || Number.isFinite(ms)" class="latency-tag" :data-tone="tone">
-    {{ ms === null ? '超时' : ms + ' ms' }}
+    {{ ms === null ? tr('超时') : ms + ' ms' }}
   </span>
 </template>
 

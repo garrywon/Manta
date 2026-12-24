@@ -31,11 +31,11 @@ async function ports(count, preferred = 0) {
 }
 
 function controller(port, secret) {
-  return (route, body, timeout = 4000, method = body ? 'PUT' : 'GET') => new Promise((resolve, reject) => {
+  return (route, body, timeout = 4000, method = body ? 'PUT' : 'GET', signal) => new Promise((resolve, reject) => {
     const req = http.request({
       host, port, path: route, method, agent: false,
       headers: { Authorization: 'Bearer ' + secret, 'Content-Type': 'application/json' },
-      signal: AbortSignal.timeout(timeout)
+      signal: signal ? AbortSignal.any([signal, AbortSignal.timeout(timeout)]) : AbortSignal.timeout(timeout)
     }, response => {
       let value = ''
       response.setEncoding('utf8')
@@ -233,7 +233,7 @@ async function startListener(home, probe, onCrash, preferred, elevated = false) 
           const { node } = queue.shift()
           let delay = null
           try {
-            const data = await api('/proxies/' + node.key + '/delay?timeout=5000&expected=204&url=' + encodeURIComponent(url), null, 6500)
+            const data = await api('/proxies/' + node.key + '/delay?timeout=5000&expected=204&url=' + encodeURIComponent(url), null, 6500, 'GET', signal)
             if (Number.isFinite(data.delay)) delay = data.delay
           } catch { /* Timeout or unreachable. */ }
           if (!signal.aborted) progress(node.key, delay)

@@ -56,6 +56,7 @@ async function main() {
       async enable(){ this.enabled = true }, async disable(){ this.enabled = false } }
     const makeVpn = () => createVpn({directory:home,proxy:mock,notify:()=>{},lookup:()=>entries[0]})
     const setup = makeVpn()
+    await setup.command('mode','direct')
     await setup.initializePort()
     const first = setup.state().preferredPort
     assert.ok(first > 0 && first <= 65535)

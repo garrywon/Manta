@@ -1,4 +1,5 @@
 <script setup>
+import { tr } from './i18n.js'
 import StickyCard from './StickyCard.vue'
 import { computed, ref } from 'vue'
 import { Link2, Unlink2, LoaderCircle, Globe2, EthernetPort, TriangleAlert } from 'lucide-vue-next'
@@ -23,27 +24,27 @@ const transitioning = computed(() => ['start','stop','enable','disable','tun','r
 const heading = computed(() => {
   if (transitioning.value) return props.status
   const { pending, system, tun, running } = props.state
-  if (pending) return '系统代理待恢复'
-  if (tun) return 'TUN 已开启'
-  if (system) return '系统代理已开启'
-  if (running) return '本机代理已开启'
-  return method.value === 'tun' ? 'TUN 未开启' : '系统代理未开启'
+  if (pending) return tr('系统代理待恢复')
+  if (tun) return tr('TUN 已开启')
+  if (system) return tr('系统代理已开启')
+  if (running) return tr('本机代理已开启')
+  return method.value === 'tun' ? tr('TUN 未开启') : tr('系统代理未开启')
 })
 const localOnly = computed(() => active.value && !props.state.tun && !props.state.system)
 const opposite = computed(() => method.value === 'tun' ? props.state.system : props.state.tun)
 const endpoint = computed(() => {
   if (active.value) return {value:'127.0.0.1:' + props.state.port}
   if (props.state.preferredPort) return {value:'127.0.0.1:' + props.state.preferredPort}
-  if (method.value === 'system' && /\d/.test(props.systemPorts)) return {label:'外部代理端口', value:props.systemPorts}
-  return {label:'自动分配端口'}
+  if (method.value === 'system' && /\d/.test(props.systemPorts)) return {label:tr('外部代理端口'), value:props.systemPorts}
+  return {label:tr('自动分配端口')}
 })
 </script>
 
 <template>
   <StickyCard class="core-panel" :class="{active, pendingRestore:state.pending}" :pinned="pinned" :aria-label="heading">
     <div class="overview">
-      <div class="toggle method" role="group" aria-label="连接方式">
-        <button :aria-pressed="method === 'system'" @click="method='system'"><Globe2 :size="14" />系统代理<i v-if="state.system" data-proxy="system" class="up"/></button>
+      <div class="toggle method" role="group" :aria-label="tr('连接方式')">
+        <button :aria-pressed="method === 'system'" @click="method='system'"><Globe2 :size="14" />{{ tr('系统代理') }}<i v-if="state.system" data-proxy="system" class="up"/></button>
         <button :aria-pressed="method === 'tun'" @click="method='tun'"><EthernetPort :size="14" />TUN<i v-if="state.tun" data-proxy="tun" class="up"/></button>
       </div>
       <div ref="pinnedSlot" class="stream-slot"></div>
@@ -51,7 +52,7 @@ const endpoint = computed(() => {
     </div>
     <div class="secondary" :inert="pinned">
       <div class="routing">
-        <div class="endpoint" :title="active ? '本机监听地址' : '代理未开启'">
+        <div class="endpoint" :title="active ? tr('本机监听地址') : tr('代理未开启')">
           <div class="emblem" aria-hidden="true">
             <Transition name="signal">
               <span :key="transitioning ? 'busy' : state.pending ? 'warning' : active ? 'on' : 'off'">
@@ -72,17 +73,17 @@ const endpoint = computed(() => {
             </Transition>
           </Teleport>
         </div>
-        <button v-if="localOnly && !transitioning" class="refresh" @click="emit('command','stop')" :disabled="busy">关闭本机代理</button>
+        <button v-if="localOnly && !transitioning" class="refresh" @click="emit('command','stop')" :disabled="busy">{{ tr('关闭本机代理') }}</button>
       </div>
       <p v-if="state.pending" class="rule-info" role="status">{{ heading }}</p>
       <p v-else-if="mode==='rule'" class="rule-info">
-        {{ state.ruleCount ? '局域网直连 · ' + state.ruleCount + ' 条订阅规则' : '局域网和国内地址直连，其余走代理' }}
+        {{ state.ruleCount ? tr('局域网直连 · ') + state.ruleCount + tr(' 条订阅规则') : tr('局域网和国内地址直连，其余走代理') }}
       </p>
-      <p v-if="state.portWarning || state.selectionWarning" class="warning">{{ state.portWarning || state.selectionWarning }}</p>
-      <p v-if="opposite" class="warning">请先关闭{{ state.tun ? ' TUN' : '系统代理' }}，再切换连接方式。</p>
+      <p v-if="state.portWarning || state.selectionWarning" class="warning">{{ tr(state.portWarning || state.selectionWarning) }}</p>
+      <p v-if="opposite" class="warning">{{ tr('请先关闭') }}{{ state.tun ? ' TUN' : tr('系统代理') }}{{ tr('，再切换连接方式。') }}</p>
     </div>
     <div class="power">
-      <button v-if="state.pending" class="primary" :disabled="busy" @click="emit('command','recover')">恢复备份</button>
+      <button v-if="state.pending" class="primary" :disabled="busy" @click="emit('command','recover')">{{ tr('恢复备份') }}</button>
       <ProxySwitch v-else prominent :kind="method" :state="state" :disabled="busy" :loading="pinned && transitioning"
         @command="(...args)=>emit('command',...args)" />
     </div>

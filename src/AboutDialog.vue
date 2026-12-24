@@ -1,4 +1,5 @@
 <script setup>
+import { tr } from './i18n.js'
 import { ref } from 'vue'
 import { X } from 'lucide-vue-next'
 import { author, homepage, productName, version } from '../package.json'
@@ -18,22 +19,22 @@ async function follow(event, destination) {
 </script>
 
 <template>
-  <h1><button class="brand" title="关于 Manta" aria-label="关于 Manta" aria-haspopup="dialog"
+  <h1><button class="brand" :title="tr('关于 Manta')" :aria-label="tr('关于 Manta')" aria-haspopup="dialog"
     @click="dialog.showModal()">{{ productName }}</button></h1>
   <Teleport to="body">
-    <dialog class="about" ref="dialog" aria-label="关于 Manta" closedby="any" @close="failed=false">
-      <button class="icon-btn dismiss" aria-label="关闭关于窗口" @click="dialog.close()"><X :size="16"/></button>
+    <dialog class="about" ref="dialog" :aria-label="tr('关于 Manta')" closedby="any" @close="failed=false">
+      <button class="icon-btn dismiss" :aria-label="tr('关闭关于窗口')" @click="dialog.close()"><X :size="16"/></button>
       <div class="logo" aria-hidden="true"></div>
       <h2>{{ productName }}</h2>
-      <div class="version">版本 {{ version }}</div>
+      <div class="version">{{ tr('版本') }} {{ version }}</div>
       <dl>
-        <dt>开发者</dt><dd>{{ author.name }}</dd>
-        <dt>联系邮箱</dt>
+        <dt>{{ tr('开发者') }}</dt><dd>{{ author.name }}</dd>
+        <dt>{{ tr('联系邮箱') }}</dt>
         <dd><a :href="'mailto:'+author.email" @click="follow($event,'email')">{{ author.email }}</a></dd>
         <dt>GitHub</dt>
         <dd><a :href="homepage" target="_blank" rel="noopener noreferrer" @click="follow($event,'github')">{{ homepage.replace('https://','') }}</a></dd>
       </dl>
-      <p v-if="failed" role="alert">无法打开默认应用，请复制上方地址。</p>
+      <p v-if="failed" role="alert">{{ tr('无法打开默认应用，请复制上方地址。') }}</p>
     </dialog>
   </Teleport>
 </template>

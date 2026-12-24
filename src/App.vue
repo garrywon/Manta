@@ -1,4 +1,5 @@
 <script setup>
+import { language, tr } from './i18n.js'
 import { computed, onMounted, onUnmounted, ref, shallowRef, nextTick, watch } from 'vue'
 import { Activity, LayoutDashboard, ListFilter, ArrowRight, PanelLeft, Menu, Monitor, Settings2, ChevronDown, CircleCheck, Rss, Waypoints,
   EthernetPort, Globe2, RefreshCw, RotateCcw, ShieldCheck, X,
@@ -19,7 +20,7 @@ const proxyActive = ref('')
 const subscriptionsReady = ref(false)
 const adaptersReady = ref(false)
 const bridge = window.network
-const themeLabel = computed(() => '切换到' + themes[themes[theme.value].next].label + '主题')
+const themeLabel = computed(() => tr('切换到') + tr(themes[themes[theme.value].next].label) + tr('主题'))
 const adapters = ref([])
 const selected = ref(null)
 const drafts = ref({})
@@ -50,8 +51,8 @@ const viewport = ref(window.innerWidth)
 const minSide = computed(()=>Math.max(176, Math.min(216, viewport.value - 504)))
 const navigation = ref(null)
 const menuOpen = ref(false)
-const toggleLabel = computed(()=>floating.value ? (menuOpen.value ? '关闭菜单' : '打开菜单') :
-  collapsed.value ? '展开侧栏' : '收起侧栏')
+const toggleLabel = computed(()=>floating.value ? (menuOpen.value ? tr('关闭菜单') : tr('打开菜单')) :
+  collapsed.value ? tr('展开侧栏') : tr('收起侧栏'))
 watch(floating,()=>{
   menuOpen.value=false
   collapsed.value=false
@@ -86,7 +87,7 @@ onUnmounted(() => window.removeEventListener('resize', resizeViewport))
 const startPage = ref(localStorage.getItem('manta.startPage') || 'network')
 watch(startPage, value => localStorage.setItem('manta.startPage',value))
 const vpnCounts = ref({ subscriptions: 0, nodes: 0 })
-const pageTitles = { dashboard:'连接管理', subscriptions: '订阅管理', nodes: '代理节点', rules:'规则列表', traffic: '流量连接', settings:'代理设置', appearance:'界面设置', network:'网络适配器' }
+const pageTitles = computed(() => ({ dashboard:tr('连接管理'), subscriptions: tr('订阅管理'), nodes: tr('代理节点'), rules:tr('规则列表'), traffic: tr('流量连接'), settings:tr('代理设置'), appearance:tr('界面设置'), network:tr('网络适配器') }))
 const navPages = { dashboard:LayoutDashboard, subscriptions: Rss, nodes: Waypoints, rules:ListFilter, traffic: Activity, settings:Settings2, appearance:Monitor, network:EthernetPort }
 const page = ref(Object.hasOwn(navPages, startPage.value) ? startPage.value : 'network')
 const navIndex = computed(() => Object.keys(navPages).indexOf(page.value))
@@ -104,18 +105,18 @@ const stopNavigation = window.windowControls?.onNavigate?.(key=>{
 })
 onUnmounted(()=>stopNavigation?.())
 
-const status = a => ({ Up: '已连接', Disabled: '已禁用', Disconnected: '未连接' })[a.status] || '不可用'
-const groups = [
-  { title: 'IP 地址设置', key: 'ipMode', icon: Globe2, fields: ['ip','mask','gateway'] },
-  { title: 'DNS 服务器设置', key: 'dnsMode', icon: Server, fields: ['primary','secondary'] }
-]
-const modes = { auto: '自动获取', manual: '手动设置' }
+const status = a => ({ Up: tr('已连接'), Disabled: tr('已禁用'), Disconnected: tr('未连接') })[a.status] || tr('不可用')
+const groups = computed(() => [
+  { title: tr('IP 地址设置'), key: 'ipMode', icon: Globe2, fields: ['ip','mask','gateway'] },
+  { title: tr('DNS 服务器设置'), key: 'dnsMode', icon: Server, fields: ['primary','secondary'] }
+])
+const modes = computed(() => ({ auto: tr('自动获取'), manual: tr('手动设置') }))
 const dirty = a => differences(a.config, drafts.value[a.id]).length > 0
-const show = (key, value) => key.endsWith('Mode') ? modes[value] : value || '未设置'
+const show = (key, value) => key.endsWith('Mode') ? modes.value[value] : value || tr('未设置')
 const optional = key => key === 'gateway' || key === 'secondary'
 const display = (key, c) => {
-  if (['ip','mask','gateway'].includes(key) && c.ipMode === 'auto') return '自动获取'
-  if (['primary','secondary'].includes(key) && c.dnsMode === 'auto') return '自动获取'
+  if (['ip','mask','gateway'].includes(key) && c.ipMode === 'auto') return tr('自动获取')
+  if (['primary','secondary'].includes(key) && c.dnsMode === 'auto') return tr('自动获取')
   return show(key, c[key])
 }
 
@@ -136,9 +137,9 @@ async function load(keepOthers = false, resetId = selected.value) {
     adapters.value = data
     drafts.value = fresh
     if (!current.value) selected.value = data[0]?.id ?? null
-    if (!data.length) readError.value = '没有找到网络适配器，请连接设备后刷新。'
+    if (!data.length) readError.value = tr('没有找到网络适配器，请连接设备后刷新。')
   } catch {
-    readError.value = '无法读取网卡。请检查 Windows 网络管理服务和 PowerShell 是否可用，然后重试。'
+    readError.value = tr('无法读取网卡。请检查 Windows 网络管理服务和 PowerShell 是否可用，然后重试。')
   } finally { loading.value = false }
 }
 
@@ -175,8 +176,8 @@ async function apply(target = form.value, adapter = current.value) {
   const before = adapter.config
   const changed = differences(before, target)
   changeSummary.value = changed.length === 1 && changed[0] === 'gateway'
-    ? `网关 ${before.gateway || '未设置'} → ${target.gateway || '未设置'}`
-    : changed.map(k => labels[k]).join('、')
+    ? `${tr('网关')} ${before.gateway || tr('未设置')} → ${target.gateway || tr('未设置')}`
+    : changed.map(k => tr(labels[k])).join('、')
   stage.value = 'authorize'
   applying.value = true
   message.value = null
@@ -184,7 +185,7 @@ async function apply(target = form.value, adapter = current.value) {
   try {
     result = await bridge.apply(adapter.id, { ...target })
   } catch {
-    result = { ok: false, message: '未能确认应用结果，请检查网络属性。' }
+    result = { ok: false, message: tr('未能确认应用结果，请检查网络属性。') }
   } finally {
     message.value = result
     await load(true, adapter.id)
@@ -195,8 +196,8 @@ async function apply(target = form.value, adapter = current.value) {
 
 function syncTray() {
   if (!bridge?.setTray) return
-  const status = loading.value ? '正在读取网卡…' : applying.value
-    ? (stage.value === 'confirming' ? '等待确认连接…' : '正在应用配置…') : ''
+  const status = loading.value ? tr('正在读取网卡…') : applying.value
+    ? (stage.value === 'confirming' ? tr('等待确认连接…') : tr('正在应用配置…')) : ''
   const groups = []
   if (!status && !readError.value) {
     for (const a of adapters.value) {
@@ -206,35 +207,35 @@ function syncTray() {
       } catch { /* A damaged profile on one adapter must not hide other adapters. */ }
     }
   }
-  bridge.setTray({ status, groups, readFailed: !!readError.value })
+  bridge.setTray({ language:language.value, status, groups, readFailed: !!readError.value })
 }
-watch([adapters, loading, applying, stage, readError, () => adapters.value.map(dirty).join()], syncTray)
+watch([language, adapters, loading, applying, stage, readError, () => adapters.value.map(dirty).join()], syncTray)
 
 async function runTrayAction(item) {
   if (loading.value || applying.value) return
-  if (document.querySelector('dialog[open]')) return '请先处理 Manta 窗口中的对话框。'
+  if (document.querySelector('dialog[open]')) return tr('请先处理 Manta 窗口中的对话框。')
   if (item) {
     const previous = adapters.value.find(a => a.id === item.id)
-    if (!previous || dirty(previous)) return '请先处理该网卡未提交的编辑。'
+    if (!previous || dirty(previous)) return tr('请先处理该网卡未提交的编辑。')
   }
   // Re-read the live IP, mask and DNS before resolving the clicked shortcut.
   await load(true, null)
   if (readError.value) return readError.value
-  if (!item) return '已刷新网卡。'
+  if (!item) return tr('已刷新网卡。')
   const adapter = adapters.value.find(a => a.id === item.id)
-  if (!adapter || dirty(adapter) || document.querySelector('dialog[open]')) return '网卡或编辑状态已变化，请重试。'
+  if (!adapter || dirty(adapter) || document.querySelector('dialog[open]')) return tr('网卡或编辑状态已变化，请重试。')
   const shortcut = profileShortcuts(localStorage, adapter).find(p => p.name === item.name)
   if (!shortcut?.target || !item.target || differences(shortcut.target,item.target).length)
-    return '快捷配置已变化，请重新选择。'
-  if (shortcut.active) return '已在使用该配置。'
-  if (!shortcut.enabled) return '此网卡暂时无法切换配置。'
+    return tr('快捷配置已变化，请重新选择。')
+  if (shortcut.active) return tr('已在使用该配置。')
+  if (!shortcut.enabled) return tr('此网卡暂时无法切换配置。')
   const result = await apply(shortcut.target, adapter)
-  return result?.ok ? adapter.name + ' 已切换到「' + shortcut.name + '」' : result?.message || '配置未切换。'
+  return result?.ok ? adapter.name + tr(' 已切换到「') + shortcut.name + tr('」') : tr(result?.message) || tr('配置未切换。')
 }
 const stopTray = bridge?.onTrayAction?.(async item => {
   let summary
   try { summary = await runTrayAction(item) }
-  catch { summary = '无法完成托盘操作，请检查网卡和保存的配置。' }
+  catch { summary = tr('无法完成托盘操作，请检查网卡和保存的配置。') }
   if (summary) bridge.trayResult(summary)
 })
 onUnmounted(() => stopTray?.())
@@ -246,7 +247,7 @@ onMounted(async () => {
 
 <template>
   <Transition name="splash" appear>
-    <div v-if="booting" class="splash" role="status" aria-label="正在启动 Manta">
+    <div v-if="booting" class="splash" role="status" :aria-label="tr('正在启动 Manta')">
       <span aria-hidden="true"></span>
     </div>
   </Transition>
@@ -261,8 +262,8 @@ onMounted(async () => {
       <AboutDialog />
       <TrafficFloat v-if="trafficStyle==='header'" :stats="trafficStats" top />
       <div class="spacer"></div>
-      <span v-if="!bridge" class="demo">演示模式 · 不写入系统</span>
-      <button class="icon-btn theme" :title="themes[theme].label + ' · ' + themeLabel" :aria-label="themeLabel" @click="theme = themes[theme].next">
+      <span v-if="!bridge" class="demo">{{ tr('演示模式 · 不写入系统') }}</span>
+      <button class="icon-btn theme" :title="tr(themes[theme].label) + ' · ' + themeLabel" :aria-label="themeLabel" @click="theme = themes[theme].next">
         <component :is="themes[theme].icon" :key="theme" :size="17" />
       </button>
       <WindowControls />
@@ -272,8 +273,8 @@ onMounted(async () => {
     <Transition name="toast">
       <div v-if="message" role="status" class="toast" :class="{ warning: !message.ok }">
         <component :is="message.ok ? CircleCheck : AlertTriangle" :size="17" />
-        <span>{{ message.message }}</span>
-        <button class="icon-btn" aria-label="关闭通知" @click="message = null"><X :size="14" /></button>
+        <span>{{ tr(message.message) }}</span>
+        <button class="icon-btn" :aria-label="tr('关闭通知')" @click="message = null"><X :size="14" /></button>
       </div>
     </Transition>
     <div class="layout" :class="{ collapsed:collapsed || floating, resizing }" :style="{ '--side': side + 'px' }">
@@ -281,17 +282,17 @@ onMounted(async () => {
         @toggle="menuOpen=$event.newState==='open'" :inert="!floating && collapsed" :aria-hidden="!floating && collapsed">
         <div class="sidebar-content">
         <div class="side-scroll">
-        <nav class="vpn-nav" aria-label="主导航" :style="{ '--nav-index': navIndex }">
+        <nav class="vpn-nav" :aria-label="tr('主导航')" :style="{ '--nav-index': navIndex }">
           <button v-for="(icon,key) in navPages" :key="key" :aria-label="pageTitles[key]"
             :aria-pressed="page === key" :disabled="applying" @click="navigate(key)">
             <component :is="icon" :size="18" />{{ pageTitles[key] }}
-            <i v-if="key === 'network' && adapters.some(dirty)" class="pending" title="有未应用的更改"></i>
+            <i v-if="key === 'network' && adapters.some(dirty)" class="pending" :title="tr('有未应用的更改')"></i>
             <span v-if="vpnCounts[key]">{{ vpnCounts[key] }}</span>
           </button>
         </nav>
         </div>
-        <div v-if="!floating" class="side-grip" role="separator" tabindex="0" aria-label="调整侧栏宽度" aria-orientation="vertical"
-          :aria-valuemin="minSide" :aria-valuemax="maxSide" :aria-valuenow="side" aria-description="拖动调整宽度，双击复原"
+        <div v-if="!floating" class="side-grip" role="separator" tabindex="0" :aria-label="tr('调整侧栏宽度')" aria-orientation="vertical"
+          :aria-valuemin="minSide" :aria-valuemax="maxSide" :aria-valuenow="side" :aria-description="tr('拖动调整宽度，双击复原')"
           @pointerenter="resizeSide" @pointerdown="beginResize" @pointermove="resizeSide" @lostpointercapture="saveSide(side)"
           @dblclick="saveSide(0)" @keydown.left.prevent="saveSide(side-12)" @keydown.right.prevent="saveSide(side+12)"
           @keydown.home.prevent="saveSide(minSide)" @keydown.end.prevent="saveSide(maxSide)"></div>
@@ -304,8 +305,8 @@ onMounted(async () => {
         @navigate="navigate" @counts="vpnCounts = $event" @notify="message = $event" @traffic="trafficStats = $event" @proxy-active="proxyActive = $event" />
       <div v-if="applying || (page === 'network' && (!current || readError))" class="empty panel">
         <OperationStatus v-if="applying && !loading" :stage="stage" :name="applyingName" :change="changeSummary" />
-        <template v-else-if="loading"><LoaderCircle class="spin" /><p aria-live="polite">{{ applying ? '正在刷新网卡，读取最终配置…' : '正在读取网络适配器…' }}</p></template>
-        <template v-else><Cable /><p>{{ readError }}</p><button class="primary" @click="refresh">重新读取</button></template>
+        <template v-else-if="loading"><LoaderCircle class="spin" /><p aria-live="polite">{{ applying ? tr('正在刷新网卡，读取最终配置…') : tr('正在读取网络适配器…') }}</p></template>
+        <template v-else><Cable /><p>{{ tr(readError) }}</p><button class="primary" @click="refresh">{{ tr('重新读取') }}</button></template>
       </div>
       <template v-else-if="page === 'network' && current">
         <article class="panel" ref="detailsPane">
@@ -315,9 +316,9 @@ onMounted(async () => {
                 <div class="line">
                   <h2 class="adapter-picker">
                     <span>{{ current.name }}</span><ChevronDown :size="17" />
-                    <select aria-label="选择网络适配器" :value="selected" :disabled="loading" @change="select(adapters[$event.target.selectedIndex].id)">
+                    <select :aria-label="tr('选择网络适配器')" :value="selected" :disabled="loading" @change="select(adapters[$event.target.selectedIndex].id)">
                       <option v-for="a in adapters" :key="a.id" :value="a.id">
-                        {{ a.name }} · {{ status(a) }}{{ a.config.ip ? ' · ' + a.config.ip : '' }}{{ a.blocked ? ' · 只读' : '' }}{{ dirty(a) ? ' · 已编辑' : '' }}
+                        {{ a.name }} · {{ status(a) }}{{ a.config.ip ? ' · ' + a.config.ip : '' }}{{ a.blocked ? tr(' · 只读') : '' }}{{ dirty(a) ? tr(' · 已编辑') : '' }}
                       </option>
                     </select>
                   </h2>
@@ -325,9 +326,9 @@ onMounted(async () => {
                 </div>
                 <p>{{ current.description }}</p>
               </div>
-              <span class="meta"><span v-if="current.defaultRoute">默认路由 · </span>接口 #{{ current.index }}</span>
+              <span class="meta"><span v-if="current.defaultRoute">{{ tr('默认路由 ·') }} </span>{{ tr('接口 #') }}{{ current.index }}</span>
               <button class="refresh" :disabled="loading" @click="refresh">
-                <RefreshCw :size="14" :class="{ spin: loading }" />{{ loading ? '正在读取…' : '刷新网卡' }}
+                <RefreshCw :size="14" :class="{ spin: loading }" />{{ loading ? tr('正在读取…') : tr('刷新网卡') }}
               </button>
             </div>
 
@@ -342,28 +343,28 @@ onMounted(async () => {
               </div>
               <div class="fields" :key="form[g.key]">
                 <label v-for="key in g.fields" :key="key">
-                  <span>{{ labels[key] }}<em v-if="optional(key)">（可选）</em></span>
+                  <span>{{ tr(labels[key]) }}<em v-if="optional(key)">{{ tr('（可选）') }}</em></span>
                   <input :value="form[g.key] === 'manual' ? form[key] : (current.config[g.key] === 'auto' ? current.config[key] : '')"
-                    @input="form[key] = $event.target.value.trim()" :aria-label="labels[key]" :aria-invalid="!!errors[key]"
+                    @input="form[key] = $event.target.value.trim()" :aria-label="tr(labels[key])" :aria-invalid="!!errors[key]"
                     maxlength="15" autocomplete="off" spellcheck="false"
-                    :placeholder="form[g.key] === 'auto' ? '自动获取' : (optional(key) ? '可留空' : '请输入' + labels[key])"
+                    :placeholder="form[g.key] === 'auto' ? tr('自动获取') : (optional(key) ? tr('可留空') : tr('请输入') + tr(labels[key]))"
                     :readonly="form[g.key] === 'auto'" />
-                  <small v-if="errors[key]" class="invalid">{{ errors[key] }}</small>
+                  <small v-if="errors[key]" class="invalid">{{ tr(errors[key]) }}</small>
                 </label>
               </div>
             </fieldset>
             <div class="protection" :class="{ warn: current.blocked }" aria-live="polite">
               <component :is="current.blocked ? LockKeyhole : ShieldCheck" :size="16" />
-              <span v-if="current.blocked">{{ current.blocked }}</span>
-              <span v-else-if="changes.length">已编辑 {{ changes.length }} 项，尚未应用。{{ Object.keys(errors).length ? '请检查标红的输入。' : '' }}</span>
-              <span v-else>应用后 60 秒内未确认，将尝试恢复原配置。</span>
+              <span v-if="current.blocked">{{ tr(current.blocked) }}</span>
+              <span v-else-if="changes.length">{{ tr('已编辑') }} {{ changes.length }} {{ tr('项，尚未应用。') }}{{ Object.keys(errors).length ? tr('请检查标红的输入。') : '' }}</span>
+              <span v-else>{{ tr('应用后 60 秒内未确认，将尝试恢复原配置。') }}</span>
             </div>
           </div>
         </article>
         <footer class="adapter-actions">
-          <button class="reset floating-glass" :disabled="!changes.length || loading" @click="reset"><RotateCcw :size="15" />重置编辑</button>
+          <button class="reset floating-glass" :disabled="!changes.length || loading" @click="reset"><RotateCcw :size="15" />{{ tr('重置编辑') }}</button>
           <button class="primary floating-glass" :disabled="!!current.blocked || loading || !changes.length || !!Object.keys(errors).length"
-            @click="open('review')">预览更改 <ArrowRight :size="16" /></button>
+            @click="open('review')">{{ tr('预览更改') }} <ArrowRight :size="16" /></button>
         </footer>
       </template>
     </div>
@@ -371,28 +372,28 @@ onMounted(async () => {
 
   <dialog ref="dialog" @cancel="modal = null">
     <div class="modal-heading">
-      <h2>{{ {review: '确认网络更改', refresh: '刷新网卡'}[modal] }}</h2>
-      <button class="icon-btn" aria-label="关闭" @click="close"><X :size="19" /></button>
+      <h2>{{ {review: tr('确认网络更改'), refresh: tr('刷新网卡')}[modal] }}</h2>
+      <button class="icon-btn" :aria-label="tr('关闭')" @click="close"><X :size="19" /></button>
     </div>
     <template v-if="modal === 'review'">
-      <p class="review-title">{{ current.name }} · 接口 #{{ current.index }}</p>
+      <p class="review-title">{{ current.name }} {{ tr('· 接口 #') }}{{ current.index }}</p>
       <table>
-        <thead><tr><th>设置项</th><th>当前配置</th><th>新配置</th></tr></thead>
+        <thead><tr><th>{{ tr('设置项') }}</th><th>{{ tr('当前配置') }}</th><th>{{ tr('新配置') }}</th></tr></thead>
         <tbody><tr v-for="key in changes" :key="key">
-          <td>{{ labels[key] }}</td><td class="copyable">{{ show(key, current.config[key]) }}</td><td class="copyable">{{ display(key, form) }}</td>
+          <td>{{ tr(labels[key]) }}</td><td class="copyable">{{ show(key, current.config[key]) }}</td><td class="copyable">{{ display(key, form) }}</td>
         </tr></tbody>
       </table>
       <div class="notice warn"><AlertTriangle :size="18" /><span>
-        {{ current.defaultRoute ? '此网卡承载默认路由。' : '' }}更改可能中断网络或代理。请记下原配置，授权后在独立窗口中确认，超时将尝试恢复。
+        {{ current.defaultRoute ? tr('此网卡承载默认路由。') : '' }}{{ tr('更改可能中断网络或代理。请记下原配置，授权后在独立窗口中确认，超时将尝试恢复。') }}
       </span></div>
-      <p v-if="!bridge">演示模式仅供预览，无法应用到系统。</p>
-      <div class="actions"><button @click="close">返回编辑</button>
-        <button class="primary" :disabled="!bridge" @click="apply()"><ShieldCheck :size="16" />授权并应用</button>
+      <p v-if="!bridge">{{ tr('演示模式仅供预览，无法应用到系统。') }}</p>
+      <div class="actions"><button @click="close">{{ tr('返回编辑') }}</button>
+        <button class="primary" :disabled="!bridge" @click="apply()"><ShieldCheck :size="16" />{{ tr('授权并应用') }}</button>
       </div>
     </template>
     <template v-if="modal === 'refresh'">
-      <p>刷新会清除所有网卡尚未应用的编辑，确定继续吗？</p>
-      <div class="actions"><button @click="close">取消</button><button class="primary" @click="close(); load()">放弃编辑并刷新</button></div>
+      <p>{{ tr('刷新会清除所有网卡尚未应用的编辑，确定继续吗？') }}</p>
+      <div class="actions"><button @click="close">{{ tr('取消') }}</button><button class="primary" @click="close(); load()">{{ tr('放弃编辑并刷新') }}</button></div>
     </template>
   </dialog>
 </template>

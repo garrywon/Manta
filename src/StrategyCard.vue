@@ -1,8 +1,9 @@
 <script setup>
+import { language, regionSummary, tr } from './i18n.js'
 import { computed, ref, watch } from 'vue'
 import { Activity, Check, ChevronDown, ChevronLeft, ChevronRight, Globe2, LoaderCircle, SlidersHorizontal } from 'lucide-vue-next'
 import { displayNodeName } from './regions.mjs'
-import { regionLabel, toleranceOptions } from '../electron/strategy.mjs'
+import { toleranceOptions } from '../electron/strategy.mjs'
 import { flag } from './flags.js'
 import LatencyTag from './LatencyTag.vue'
 const props = defineProps({ plan:Object, settings:Object, targets:Object, active:Boolean, state:Object, disabled:Boolean, samples:Object, tested:Number, available:Boolean })
@@ -15,10 +16,10 @@ const page = ref(0)
 const pageCount = computed(()=>Math.ceil(props.plan.nodes.length/12))
 watch(pageCount, count=>{page.value=Math.max(0,Math.min(count-1,page.value))})
 const regions = computed(()=>[...new Map(props.plan.nodes.filter(n=>n.region).map(n=>[n.region.code,n.region])).values()]
-  .sort((a,b)=>a.label.localeCompare(b.label,'zh-CN')))
+  .sort((a,b)=>a.label.localeCompare(b.label,language.value)))
 const inScope = node=>!draft.value.region.length || draft.value.region.includes(node.region?.code)
 const count = computed(()=>props.plan.nodes.filter(inScope).length)
-const label = computed(()=>regionLabel(draft.value.region,props.plan.nodes))
+const label = computed(()=>regionSummary(draft.value.region,props.plan.nodes))
 const missing = computed(()=>draft.value.region.filter(code=>!regions.value.some(r=>r.code===code)))
 function toggle(code) {
   const codes = draft.value.region
@@ -46,7 +47,7 @@ function detect() {
   expanded.value = true
   emit('detect',draft.value.target)
 }
-const intervalText = n=>n<60 ? n+' 秒' : n/60+' 分钟'
+const intervalText = n=>n<60 ? n+tr(' 秒') : n/60+tr(' 分钟')
 </script>
 
 <template>
@@ -54,15 +55,15 @@ const intervalText = n=>n<60 ? n+' 秒' : n/60+' 分钟'
     <div class="head">
       <span class="symbol"><Activity :size="19"/></span>
       <div class="name">
-        <h3>自动选择</h3>
-        <small>{{ plan.label }} · {{ plan.count }} 个候选 · 每 {{ intervalText(settings.interval) }} 检测</small>
+        <h3>{{ tr('自动选择') }}</h3>
+        <small>{{ plan.label }} · {{ plan.count }} {{ tr('个候选 · 每') }} {{ intervalText(settings.interval) }}<template v-if="language==='zh-CN'"> 检测</template></small>
       </div>
       <button class="apply" :class="{use:changed}" :disabled="disabled || !count || (selected && !changed)"
         @click="emit('apply',{...draft,region:[...draft.region]})">
         <Check v-if="selected && !changed" :size="14"/>
-        {{ changed ? '保存并使用' : selected ? '当前策略' : '使用策略' }}
+        {{ changed ? tr('保存并使用') : selected ? tr('当前策略') : tr('使用策略') }}
       </button>
-      <button class="icon-btn" aria-label="设置自动选择" title="设置自动选择" :aria-expanded="editing" @click="editing=!editing">
+      <button class="icon-btn" :aria-label="tr('设置自动选择')" :title="tr('设置自动选择')" :aria-expanded="editing" @click="editing=!editing">
         <SlidersHorizontal :size="16"/>
       </button>
     </div>
@@ -70,53 +71,53 @@ const intervalText = n=>n<60 ? n+' 秒' : n/60+' 分钟'
       <div v-if="editing" class="fold">
         <div>
           <div class="config">
-            <div class="region-field">固定地区
-              <button class="picker" aria-label="固定地区" :title="label" popovertarget="strategy-regions">
+            <div class="region-field">{{ tr('固定地区') }}
+              <button class="picker" :aria-label="tr('固定地区')" :title="label" popovertarget="strategy-regions">
                 <span>{{ label }}</span><ChevronDown :size="15"/>
               </button>
-              <div class="frost region-menu" id="strategy-regions" popover="auto" role="group" aria-label="选择多个地区">
+              <div class="frost region-menu" id="strategy-regions" popover="auto" role="group" :aria-label="tr('选择多个地区')">
                 <button :aria-pressed="!draft.region.length" @click="draft.region=[]">
-                  <Globe2 :size="16"/>全部地区<Check v-if="!draft.region.length" :size="15"/>
+                  <Globe2 :size="16"/>{{ tr('全部地区') }}<Check v-if="!draft.region.length" :size="15"/>
                 </button>
                 <button v-for="code in missing" :key="code" aria-pressed="true" @click="toggle(code)">
-                  {{ code.toUpperCase() }} · 暂无节点<Check :size="15"/>
+                  {{ code.toUpperCase() }} {{ tr('· 暂无节点') }}<Check :size="15"/>
                 </button>
                 <button v-for="r in regions" :key="r.code" :aria-pressed="draft.region.includes(r.code)" @click="toggle(r.code)">
                   <img :src="flag(r.code)" alt=""/>{{ r.label }}<Check v-if="draft.region.includes(r.code)" :size="15"/>
                 </button>
               </div>
             </div>
-            <label>检测间隔<select v-model="draft.interval" aria-label="检测间隔">
+            <label>{{ tr('检测间隔') }}<select v-model="draft.interval" :aria-label="tr('检测间隔')">
               <option v-for="n in [30,60,180,300,600,900]" :key="n" :value="n">{{ intervalText(n) }}</option>
             </select></label>
-            <label>切换阈值<select v-model="draft.tolerance" aria-label="切换阈值">
+            <label>{{ tr('切换阈值') }}<select v-model="draft.tolerance" :aria-label="tr('切换阈值')">
               <option v-for="n in toleranceOptions" :key="n" :value="n">{{ n }} ms</option>
             </select></label>
-            <label>检测地址<select v-model="draft.target" aria-label="策略检测地址" :disabled="measuring">
+            <label>{{ tr('检测地址') }}<select v-model="draft.target" :aria-label="tr('策略检测地址')" :disabled="measuring">
               <option v-for="(label,key) in targets" :key="key" :value="key">{{ label }}</option>
             </select></label>
-            <small>{{ count }} 个候选 · 开启代理后优先低延迟线路，延迟改善超过阈值才切换，阈值越高切换越少。检测超时会尝试同一范围内的其他节点。</small>
+            <small>{{ count }} {{ tr('个候选 · 开启代理后优先低延迟线路，延迟改善超过阈值才切换，阈值越高切换越少。检测超时会尝试同一范围内的其他节点。') }}</small>
           </div>
         </div>
       </div>
     </Transition>
     <div class="foot">
       <button class="disclose" :aria-expanded="expanded" @click="expanded=!expanded">
-        全部节点 · {{ plan.nodes.length }}<ChevronDown :size="14"/>
+        {{ tr('全部节点 ·') }} {{ plan.nodes.length }}<ChevronDown :size="14"/>
       </button>
-      <small v-if="blocked">TUN 下仅支持检测运行中的自动策略及其检测地址</small>
-      <small v-else-if="state.tun">TUN 下仅检测当前策略的候选节点</small>
-      <small v-else-if="!count">暂无可用节点，请调整地区或更新订阅</small>
+      <small v-if="blocked">{{ tr('TUN 下仅支持检测运行中的自动策略及其检测地址') }}</small>
+      <small v-else-if="state.tun">{{ tr('TUN 下仅检测当前策略的候选节点') }}</small>
+      <small v-else-if="!count">{{ tr('暂无可用节点，请调整地区或更新订阅') }}</small>
       <small v-else-if="selected && state.autoNode" class="live-node">
         <span>{{ state.autoNode.source }} · {{ displayNodeName(state.autoNode.name) }}</span>
         <LatencyTag v-if="!state.autoNode.alive || state.autoNode.delay != null" :ms="state.autoNode.alive ? state.autoNode.delay : null"/>
       </small>
-      <small v-else-if="active && !selected">已手动选择，点击「使用策略」恢复</small>
-      <small v-else>{{ selected && state.running && state.mode!=='direct' ? '检测中…' : '汇总所有可用订阅' }}</small>
+      <small v-else-if="active && !selected">{{ tr('已手动选择，点击「使用策略」恢复') }}</small>
+      <small v-else>{{ selected && state.running && state.mode!=='direct' ? tr('检测中…') : tr('汇总所有可用订阅') }}</small>
       <button class="detect" :disabled="!measuring && (!available || disabled || blocked || !plan.nodes.length)"
-        :title="state.tun ? '检测运行中的策略候选' : '检测全部可用节点，包含其他分页'" @click="detect">
+        :title="state.tun ? tr('检测运行中的策略候选') : tr('检测全部可用节点，包含其他分页')" @click="detect">
         <LoaderCircle v-if="measuring" class="spin" :size="14"/><Activity v-else :size="14"/>
-        {{ measuring ? '取消 '+tested+'/'+state.testing.length : '立即检测' }}
+        {{ measuring ? tr('取消 ')+tested+'/'+state.testing.length : tr('立即检测') }}
       </button>
     </div>
     <Transition name="fold">
@@ -128,15 +129,15 @@ const intervalText = n=>n<60 ? n+' 秒' : n/60+' 分钟'
               <div class="node-info"><span>{{ displayNodeName(n.name) }}</span><small>{{ n.source }} · {{ n.protocol }}</small></div>
               <div class="metrics">
                 <LatencyTag v-if="n.key in results" :ms="results[n.key]"/>
-                <span v-else>{{ pending.has(n.key) ? '检测中' : '未检测' }}</span>
-                <b v-if="n.key===currentKey">使用中</b>
-                <Check v-else-if="inScope(n)" :size="14" aria-label="候选节点"/>
+                <span v-else>{{ pending.has(n.key) ? tr('检测中') : tr('未检测') }}</span>
+                <b v-if="n.key===currentKey">{{ tr('使用中') }}</b>
+                <Check v-else-if="inScope(n)" :size="14" :aria-label="tr('候选节点')"/>
               </div>
             </div>
             <div v-if="pageCount>1" class="pager">
-              <button class="icon-btn" aria-label="上一页节点" :disabled="!page" @click="page--"><ChevronLeft :size="15"/></button>
+              <button class="icon-btn" :aria-label="tr('上一页节点')" :disabled="!page" @click="page--"><ChevronLeft :size="15"/></button>
               {{ page+1 }} / {{ pageCount }}
-              <button class="icon-btn" aria-label="下一页节点" :disabled="page+1>=pageCount" @click="page++"><ChevronRight :size="15"/></button>
+              <button class="icon-btn" :aria-label="tr('下一页节点')" :disabled="page+1>=pageCount" @click="page++"><ChevronRight :size="15"/></button>
             </div>
           </div>
         </div>

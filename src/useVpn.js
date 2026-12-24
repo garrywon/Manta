@@ -1,3 +1,4 @@
+import { tr } from './i18n.js'
 import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
 
 export function useVpn(emit) {
@@ -18,14 +19,14 @@ export function useVpn(emit) {
     const results = target ? strategySamples.value[target] : delays.value
     return state.value.testing.filter(k => results && k in results).length
   })
-  const status = computed(() => ({
-    restart: '正在重启 Mihomo 内核…',
-    reconcile: '正在同步节点…',
-    mode: '正在切换模式…', tun: state.value.tun ? '正在释放虚拟网卡…' : '正在请求管理员授权并开启 TUN…',
-    start: '正在启动本机代理…', stop: '正在关闭本机代理…', select: '正在切换节点…',
-    port: '正在检查并保存端口…',
-    enable: '正在开启系统代理…', disable: '正在恢复原代理…', recover: '正在恢复备份…'
-  })[action.value] || (state.value.running ? '127.0.0.1:' + state.value.port : '未启动'))
+  const status = computed(() => state.value.picking ? tr('正在检测并选择可用节点…') : ({
+    restart: tr('正在重启 Mihomo 内核…'),
+    reconcile: tr('正在同步节点…'),
+    mode: tr('正在切换模式…'), tun: state.value.tun ? tr('正在释放虚拟网卡…') : tr('正在请求管理员授权并开启 TUN…'),
+    start: tr('正在启动本机代理…'), stop: tr('正在关闭本机代理…'), select: tr('正在切换节点…'),
+    port: tr('正在检查并保存端口…'),
+    enable: tr('正在开启系统代理…'), disable: tr('正在恢复原代理…'), recover: tr('正在恢复备份…')
+  })[action.value] || (state.value.running ? '127.0.0.1:' + state.value.port : tr('未启动')))
 
   function update(data) {
     if (data.state) {
@@ -79,17 +80,17 @@ export function useVpn(emit) {
       update(result)
       if (result.error || result.cancelled) return
       const messages = {
-        restart: 'Mihomo 内核已重启。',
-        start: '本机代理已开启。', stop: '本机代理已关闭。',
-        port: state.value.running ? '端口已保存，下次启动代理时生效。' : '代理端口已保存。',
-        select: !state.value.running ? '已预选节点，开启代理后使用。' : state.value.mode === 'direct' ? '已选好节点，当前仍为直连。' : '已选择节点「' + state.value.current.name + '」。',
-        tun: state.value.tun ? 'TUN 已开启，请检查网络连接。' : '已关闭 TUN。',
-        mode: '已切换至' + ({rule:'规则',global:'全局',direct:'直连'})[value] + '模式。',
-        enable: !before && state.value.system && '已开启 Manta 系统代理。',
-        disable: '已恢复原系统代理设置。', recover: !state.value.pending && '已处理代理备份。'
+        restart: tr('Mihomo 内核已重启。'),
+        start: tr('本机代理已开启。'), stop: tr('本机代理已关闭。'),
+        port: state.value.running ? tr('端口已保存，下次启动代理时生效。') : tr('代理端口已保存。'),
+        select: !state.value.running ? tr('已预选节点，开启代理后使用。') : state.value.mode === 'direct' ? tr('已选好节点，当前仍为直连。') : tr('已选择节点「') + (state.value.current.key==='auto' ? tr('自动选择') : state.value.current.name) + tr('」。'),
+        tun: state.value.tun ? tr('TUN 已开启，请检查网络连接。') : tr('已关闭 TUN。'),
+        mode: tr('已切换至') + ({rule:tr('规则'),global:tr('全局'),direct:tr('直连')})[value] + tr('模式。'),
+        enable: !before && state.value.system && tr('已开启 Manta 系统代理。'),
+        disable: tr('已恢复原系统代理设置。'), recover: !state.value.pending && tr('已处理代理备份。')
       }
       if (messages[kind]) emit('notify', { ok:true, message:messages[kind] })
-    } catch { emit('notify', { ok:false, message:'操作未完成，请检查内核和系统代理状态。' }) }
+    } catch { emit('notify', { ok:false, message:tr('操作未完成，请检查内核和系统代理状态。') }) }
     finally {
       if (operation) requesting.value = ''
       if (kind === 'select') switching.value = ''

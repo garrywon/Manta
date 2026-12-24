@@ -335,6 +335,7 @@ async function preview() {
         ({ name, key:'node'+i, protocol:i%4 ? 'SS' : 'VLESS', server:'test.example', port:443 }))
       const nodes2 = nodes.map((n,i)=>({...n,key:'test2'+i,name:n.name+' · 02'}))
       window.subscriptions = {
+        remove: () => ({activeId:'plan0'}),
         strategy: async strategy=>({activeId:'auto',strategy}),
         rules: async () => ({
           lines:['DOMAIN-SUFFIX,example.org,直连','DOMAIN,ads.example,REJECT','RULE-SET,media,流媒体',
@@ -343,7 +344,7 @@ async function preview() {
           indexes:Array.from({length:87},(_,i)=>i).filter(i=>i!==2),
           policies:['DIRECT','REJECT','DIRECT','GLOBAL','DIRECT',...Array(81).fill('GLOBAL')]
         }),
-        list: () => ({ items:[{id:'test', name:'本机模拟订阅', revision:'demo', nodes:[...nodes,...nodes2],
+        list: () => ({ items:JSON.parse(sessionStorage.getItem('previewPlans')) || [{id:'test', name:'本机模拟订阅', revision:'demo', nodes:[...nodes,...nodes2],
         updatedAt:Date.now(),usage:{used:12884901888,total:107374182400,expiresAt:Date.now()+864000000}}] }) }
       let listener
       const state = {testing:[], running:false, system:false, preferredPort:57912, mode:'global',tun:false}
@@ -402,6 +403,12 @@ async function preview() {
       }
     })
     await page.reload()
+    await btn('连接管理').click()
+    await page.locator('.picker-face').filter({hasText:'开启时自动选择可用节点'}).waitFor()
+    assert.ok(await page.getByRole('switch',{name:'系统代理'}).isEnabled())
+    await btn('TUN').click()
+    assert.ok(await page.getByRole('switch',{name:'TUN 模式'}).isEnabled())
+    await btn('系统代理').click()
     await btn('代理节点').click()
     await btn('选择节点 香港 04').click()
     await page.locator('.chosen').getByText('香港 04').waitFor()
@@ -1010,12 +1017,65 @@ async function preview() {
     await btn('展开实时流量').click()
     await page.locator('.glass-card').waitFor()
     await btn('顶部栏').click()
+    await page.evaluate(() => {
+      const [plan] = window.subscriptions.list().items
+      sessionStorage.setItem('previewPlans',JSON.stringify(['香港线路','日本线路','测试订阅名称很长的情况','备用订阅'].map((name,i)=>({
+        ...plan,id:'plan'+i,name,host:'subscription.example.com',
+        usage:{...plan.usage,upload:2147483648,download:10737418240}
+      }))))
+    })
     await page.reload()
     await btn('打开菜单').click()
     await btn('界面设置').click()
     assert.equal(await btn('顶部栏').getAttribute('aria-pressed'),'true')
     await btn('侧边栏').click()
     await btn('收起侧栏').waitFor()
+    await btn('订阅管理').click()
+    const plans = page.locator('.plan-grid .plan')
+    await plans.nth(3).waitFor()
+    for (const [width,columns] of [[1500,3],[1000,2],[680,1]]) {
+      await page.setViewportSize({width,height:760})
+      await page.waitForTimeout(350)
+      assert.equal(await plans.evaluateAll(cards=>new Set(cards.map(c=>c.offsetLeft)).size),columns)
+      assert.ok(await plans.evaluateAll(cards=>cards.every(c=>c.scrollWidth<=c.clientWidth)))
+      if (columns===3) await capture('subscription-grid')
+    }
+    await page.evaluate(()=>{
+      window.movedPlans = []
+      document.addEventListener('transitionrun', event=>{
+        if (event.target.matches('.plan-move') && event.propertyName==='transform') window.movedPlans.push(event.target)
+      })
+    })
+    await btn('移除订阅 日本线路').click()
+    await btn('确认移除').click()
+    await btn('移除订阅 日本线路').waitFor({state:'detached'})
+    assert.equal(await plans.count(),3)
+    assert.ok(await page.evaluate(()=>window.movedPlans.length>0))
+    await btn('界面设置').click()
+    await btn('English').click()
+    await btn('Appearance').waitFor()
+    assert.equal(await page.locator('html').getAttribute('lang'),'en')
+    assert.equal(await btn('English').getAttribute('aria-pressed'),'true')
+    await page.reload()
+    await btn('Appearance').waitFor()
+    for (const name of ['Appearance','Dashboard','Subscriptions','Proxy nodes','Rules','Connections','Proxy settings','Network adapters']) {
+      await page.locator('nav').getByRole('button',{name,exact:true}).click()
+      await page.waitForTimeout(340)
+      const panel = page.locator(name==='Network adapters'?'article.panel':'.page-scroll')
+      assert.ok(await panel.evaluate(el=>el.scrollWidth<=el.clientWidth),name+' overflows in English')
+      await capture('english-'+name)
+      if (name==='Subscriptions') {
+        await btn('Edit subscription 香港线路').waitFor()
+        await page.setViewportSize({width:1500,height:760})
+        await page.waitForTimeout(350)
+        await capture('english-grid')
+        await page.setViewportSize({width:680,height:760})
+      }
+    }
+    await btn('Appearance').click()
+    await btn('中文').click()
+    await btn('界面设置').waitFor()
+    assert.equal(await page.locator('html').getAttribute('lang'),'zh-CN')
     assert.deepEqual(errors, [])
     console.log('UI preview OK')
   } finally { await browser.close() }

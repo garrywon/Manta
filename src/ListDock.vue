@@ -1,4 +1,5 @@
 <script setup>
+import { tr } from './i18n.js'
 import { computed } from 'vue'
 import { Search, SlidersHorizontal, ArrowUp, ChevronLeft, ChevronRight } from 'lucide-vue-next'
 const props = defineProps({ name:String, placeholder:String, count:Number, unit:String, size:Number,
@@ -19,23 +20,23 @@ function go(delta) {
       <div class="node-tools">
         <label class="search frost">
           <Search :size="16"/>
-          <input v-model="query" type="search" :aria-label="'搜索'+name" :placeholder="placeholder"/>
+          <input v-model="query" type="search" :aria-label="tr('搜索','Search ')+name" :placeholder="placeholder"/>
         </label>
-        <button class="frost filter-trigger" :aria-label="title+'设置'" popovertarget="list-filter">
+        <button class="frost filter-trigger" :aria-label="tr(title)+tr('设置',' settings')" popovertarget="list-filter">
           <SlidersHorizontal :size="17"/><i v-if="filtered" class="up"/>
         </button>
         <div id="list-filter" popover="auto" class="frost filter-card">
-          <div><h3>{{ title }}</h3><button @click="query='';emit('clear')">清除筛选</button></div>
+          <div><h3>{{ tr(title) }}</h3><button @click="query='';emit('clear')">{{ tr('清除筛选') }}</button></div>
           <slot/>
         </div>
       </div>
       <div class="page-controls">
         <div v-if="pages>1" class="pager frost">
-          <button class="icon-btn" :disabled="!index" aria-label="上一页" @click="go(-1)"><ChevronLeft :size="15"/></button>
+          <button class="icon-btn" :disabled="!index" :aria-label="tr('上一页')" @click="go(-1)"><ChevronLeft :size="15"/></button>
           {{ index+1 }} / {{ pages }}
-          <button class="icon-btn" :disabled="index>=pages-1" aria-label="下一页" @click="go(1)"><ChevronRight :size="15"/></button>
+          <button class="icon-btn" :disabled="index>=pages-1" :aria-label="tr('下一页')" @click="go(1)"><ChevronRight :size="15"/></button>
         </div>
-        <button class="frost back-top" aria-label="返回顶部" title="返回顶部" @click="emit('top',true)">
+        <button class="frost back-top" :aria-label="tr('返回顶部')" :title="tr('返回顶部')" @click="emit('top',true)">
           {{ count }} {{ unit }}<Transition name="lift"><ArrowUp v-if="scrolled" :size="14"/></Transition>
         </button>
       </div>

@@ -1,15 +1,16 @@
 <script setup>
+import { localizedRegion, regionSummary, tr } from './i18n.js'
 import { computed, nextTick, onMounted, onUnmounted, provide, ref, shallowRef, watch } from 'vue'
 import { ArrowDown, ArrowUp, Eye, EyeOff, Link2, LoaderCircle,
   Activity, ChevronRight, ArrowUp as BackTop,
   LockKeyhole, Check, Pencil, Plus, RefreshCw, Rss, Trash2, Waypoints, X } from 'lucide-vue-next'
-import { motion } from './motion.js'
+import { motion, pinLeavingCard } from './motion.js'
 import { useVpn } from './useVpn.js'
 import { useExitIp } from './useExitIp.js'
 import { formatBytes } from './format.mjs'
-import { identify, displayNodeName } from './regions.mjs'
+import { displayNodeName } from './regions.mjs'
 import { flag } from './flags.js'
-import { aggregate, defaults, regionLabel } from '../electron/strategy.mjs'
+import { aggregate, defaults } from '../electron/strategy.mjs'
 import StrategyCard from './StrategyCard.vue'
 import SubscriptionEditor from './SubscriptionEditor.vue'
 import ProxyModes from './ProxyModes.vue'
@@ -56,18 +57,18 @@ const expiryTimer = setInterval(()=>{ clock.value = Date.now() }, 30000)
 onUnmounted(()=>clearInterval(expiryTimer))
 const automatic = computed(()=>activeId.value === 'auto')
 const autoPlan = computed(()=>{
-  const all = aggregate(items.value,'',clock.value).map(n=>({...n, region:identify(n.name)}))
+  const all = aggregate(items.value,'',clock.value).map(n=>({...n, region:localizedRegion(n.name)}))
   const region = settings.value.region
   const candidates = region.length ? all.filter(n=>region.includes(n.region?.code)) : all
-  const label = regionLabel(region,all)
-  return {id:'auto',name:'自动选择',type:'auto',nodes:all,revision:'auto',count:candidates.length,label,
+  const label = regionSummary(region,all)
+  return {id:'auto',name:tr('自动选择'),type:'auto',nodes:all,revision:'auto',count:candidates.length,label,
     interval:settings.value.interval,tolerance:settings.value.tolerance}
 })
 const highlighted = computed(() => automatic.value ? autoPlan.value : items.value.find(s => s.id === activeId.value) || items.value[0])
 const current = computed(() => automatic.value ? state.value.autoNode || state.value.current :
   state.value.current?.subscriptionId === highlighted.value?.id ? state.value.current : null)
 const otherConnection = computed(() => state.value.running && state.value.current && !current.value)
-const region = computed(() => current.value && identify(current.value.name))
+const region = computed(() => current.value && localizedRegion(current.value.name))
 const method = ref('system')
 const systemPorts = ref('')
 watch([() => props.page, () => state.value.system, () => state.value.port], ([page,system,port], _, cleanup) => {
@@ -77,10 +78,10 @@ watch([() => props.page, () => state.value.system, () => state.value.port], ([pa
   async function inspect() {
     try {
       const data = await window.vpn?.ports?.()
-      if (!stale) systemPorts.value = ({off:'未开启', PAC:'自动配置', unknown:'未获取'})[data] || data || '—'
-    } catch { if (!stale) systemPorts.value = '未获取' }
+      if (!stale) systemPorts.value = ({off:tr('未开启'), PAC:tr('自动配置'), unknown:tr('未获取')})[data] || data || '—'
+    } catch { if (!stale) systemPorts.value = tr('未获取') }
   }
-  systemPorts.value = '读取中…'
+  systemPorts.value = tr('读取中…')
   inspect()
   window.addEventListener('focus',inspect)
   cleanup(() => { stale = true; window.removeEventListener('focus',inspect) })
@@ -100,7 +101,7 @@ const showForm = computed(() => formOpen.value || !items.value.length)
 const adding = computed(() => busy.value === 'import')
 const nodeCount = computed(() => highlighted.value?.nodes.length || 0)
 const nodes = computed(() => automatic.value ? autoPlan.value.nodes : (highlighted.value?.nodes || []).map(n => ({
-  ...n, source:highlighted.value.name, region:identify(n.name)
+  ...n, source:highlighted.value.name, region:localizedRegion(n.name)
 })))
 const protocols = computed(() => [...new Set(nodes.value.map(n => n.protocol))].sort())
 const results = computed(() => {
@@ -110,14 +111,14 @@ const results = computed(() => {
 })
 const rows = computed(() => results.value.slice(pageIndex.value * pageSize, (pageIndex.value + 1) * pageSize))
 const pageKeys = computed(() => rows.value.map(n => n.key).filter(Boolean))
-const modes = {rule:'规则',global:'全局',direct:'直连'}
+const modes = computed(() => ({rule:tr('规则'),global:tr('全局'),direct:tr('直连')}))
 const mode = computed(() => state.value.mode || 'global')
 const nodeStatus = computed(() => {
   if (action.value) return status.value
-  if (mode.value === 'direct') return '直连模式'
-  if (!state.value.running) return '代理未开启'
+  if (mode.value === 'direct') return tr('直连模式')
+  if (!state.value.running) return tr('代理未开启')
   if (state.value.tun) return 'TUN'
-  return state.value.system ? '系统代理' : '仅本机端口'
+  return state.value.system ? tr('系统代理') : tr('仅本机端口')
 })
 
 const targets = {http:'Gstatic · HTTP', https:'Gstatic · HTTPS', google:'Google · HTTP', cloudflare:'Cloudflare · HTTPS'}
@@ -177,15 +178,15 @@ async function edit(id) {
     const result = await api.details(id)
     if (result.error) problem.value = result.error
     else editor.value = result.details
-  } catch { problem.value = '无法读取订阅设置。' }
+  } catch { problem.value = tr('无法读取订阅设置。') }
   finally { operation.value = '' }
 }
 function saved(item) {
   replace(item)
-  emit('notify',{ok:true,message:'订阅设置已保存。'})
+  emit('notify',{ok:true,message:tr('订阅设置已保存。')})
 }
 function formatDate(value) {
-  if (!value) return '未提供'
+  if (!value) return tr('未提供')
   const date = new Date(value)
   const pad = n => String(n).padStart(2, '0')
   return date.getFullYear() + '-' + pad(date.getMonth() + 1) + '-' + pad(date.getDate()) +
@@ -224,20 +225,20 @@ async function run(action, id) {
       settings.value = result.strategy
       activeId.value = result.activeId
       if (result.warning) problem.value = result.warning
-      else emit('notify',{ok:true,message:'已使用自动选择 · '+autoPlan.value.label})
+      else emit('notify',{ok:true,message:tr('已使用自动选择 · ')+autoPlan.value.label})
       return
     }
     if (action === 'activate') {
       activeId.value = result.activeId
       emit('notify',{ok:true,message:otherConnection.value
-        ? '已切换订阅。选择新节点前，现有连接继续使用原线路。'
-        : '当前订阅已切换为「' + highlighted.value.name + '」。'})
+        ? tr('已切换订阅。选择新节点前，现有连接继续使用原线路。')
+        : tr('当前订阅已切换为「') + highlighted.value.name + tr('」。')})
       return
     }
     if (action === 'remove') {
       items.value = items.value.filter(s => s.id !== id)
       activeId.value = result.activeId || items.value[0]?.id || ''
-      emit('notify', { ok: true, message: '已移除此订阅。' })
+      emit('notify', { ok: true, message: tr('已移除此订阅。') })
       return
     }
     if (result.replaced) replace(result.item)
@@ -246,8 +247,8 @@ async function run(action, id) {
       activeId.value = result.activeId || activeId.value || result.item.id
       toggleForm(false)
     }
-    emit('notify', { ok: true, message: (result.replaced ? '订阅已更新' : '订阅已导入') + '，共 ' + result.item.nodes.length + ' 个节点。' })
-  } catch { problem.value = '无法完成订阅操作，请稍后重试。' }
+    emit('notify', { ok: true, message: (result.replaced ? tr('订阅已更新') : tr('订阅已导入')) + tr('，共 ') + result.item.nodes.length + tr(' 个节点。') })
+  } catch { problem.value = tr('无法完成订阅操作，请稍后重试。') }
   finally { operation.value = '' }
 }
 onMounted(async () => {
@@ -261,33 +262,33 @@ onMounted(async () => {
     <div id="list-tools"></div>
     <div class="page-scroll" ref="pane" @scroll.passive="onScroll">
     <div v-if="page !== 'network'" :class="['details',page]" :key="page">
-      <p v-if="busy === 'list'" class="protection"><LoaderCircle :size="16" class="spin" />正在读取本地订阅…</p>
-      <p v-if="problem && ['dashboard','subscriptions'].includes(page)" class="problem" role="alert">{{ problem }}</p>
+      <p v-if="busy === 'list'" class="protection"><LoaderCircle :size="16" class="spin" />{{ tr('正在读取本地订阅…') }}</p>
+      <p v-if="problem && ['dashboard','subscriptions'].includes(page)" class="problem" role="alert">{{ tr(problem) }}</p>
       <ProxySettings v-if="page === 'settings'" :state="state" :disabled="!available || !!action" :action="action" :status="status"
         :modes="modes" :targets="targets" v-model:target="target" v-model:unified="unified" @command="command" />
       <AppearanceSettings v-if="page === 'appearance'" :pages="pages" v-model:start-page="startPage" />
       <RuleList :scrolled="scrolled" v-if="page === 'rules' && busy !== 'list'" :items="automatic ? [autoPlan,...items] : items" :plan="highlighted" @top="scrollTop" @import="emit('navigate','subscriptions')" />
-      <StickyCard v-if="page === 'nodes' && busy !== 'list'" class="current-node" :pinned="pinned" aria-label="当前节点">
+      <StickyCard v-if="page === 'nodes' && busy !== 'list'" class="current-node" :pinned="pinned" :aria-label="tr('当前节点')">
         <div class="node-info">
           <img v-if="region" :src="flag(region.code)" :alt="region.label" width="32" height="24"/>
           <Waypoints v-else :size="22"/>
           <div class="node-meta">
-            <small :title="nodeStatus">{{ mode === 'direct' || !state.running ? '预选节点' : '当前节点' }} · {{ nodeStatus }}</small>
+            <small :title="nodeStatus">{{ mode === 'direct' || !state.running ? tr('预选节点') : tr('当前节点') }} · {{ nodeStatus }}</small>
             <div class="node-name">
-              <h3 :title="current?.name">{{ current ? displayNodeName(current.name) : '尚未选择节点' }}</h3>
+              <h3 :title="current?.key==='auto' ? tr('自动选择') : current?.name">{{ current?.key==='auto' ? tr('自动选择') : current ? displayNodeName(current.name) : tr('尚未选择节点') }}</h3>
               <LatencyTag v-if="route" :ms="dashboardDelays[route.key]"/>
             </div>
-            <p v-if="current">{{ current.protocol }} · {{ current.source }}<span v-if="current.port"> · 端口 <span class="copyable">{{ current.port }}</span></span></p>
+            <p v-if="current">{{ current.protocol }} · {{ current.key==='auto' ? tr('全部可用订阅') : current.source }}<span v-if="current.port"> {{ tr('· 端口') }} <span class="copyable">{{ current.port }}</span></span></p>
           </div>
           <ProxyModes :mode="mode" :modes="modes" :disabled="!available || !!action" @change="command('mode',$event)" />
         </div>
         <div class="node-extra" :inert="pinned">
           <div v-if="automatic && items.length" class="strategy-info">
-            <span>{{ state.current?.key==='auto' ? '自动选择' : '手动选择' }} · {{ autoPlan.label }} · {{ autoPlan.count }} 个候选</span>
-            <button class="refresh" v-if="state.current?.key!=='auto'" :disabled="!autoPlan.count || !!action" @click="command('select','auto')">恢复自动选择</button>
-            <button class="refresh" @click="emit('navigate','subscriptions')">策略设置</button>
+            <span>{{ state.current?.key==='auto' ? tr('自动选择') : tr('手动选择') }} · {{ autoPlan.label }} · {{ autoPlan.count }} {{ tr('个候选') }}</span>
+            <button class="refresh" v-if="state.current?.key!=='auto'" :disabled="!autoPlan.count || !!action" @click="command('select','auto')">{{ tr('恢复自动选择') }}</button>
+            <button class="refresh" @click="emit('navigate','subscriptions')">{{ tr('策略设置') }}</button>
           </div>
-          <p v-if="otherConnection" class="hint">当前连接仍使用「{{ state.current.source }}」，选择新节点后切换。</p>
+          <p v-if="otherConnection" class="hint">{{ tr('当前连接仍使用「') }}{{ state.current.key==='auto' ? tr('全部可用订阅') : state.current.source }}{{ tr('」，选择新节点后切换。') }}</p>
           <p v-else-if="state.selectionWarning" class="warn">{{ state.selectionWarning }}</p>
         </div>
       </StickyCard>
@@ -306,26 +307,26 @@ onMounted(async () => {
             <div>
               <form class="box import" @submit.prevent="run('import')">
                 <div class="group-title">
-                  <Link2 :size="18" /><h3>导入订阅</h3>
-                  <button v-if="items.length" type="button" class="icon-btn end" aria-label="取消添加" :disabled="adding" @click="toggleForm(false)"><X :size="17" /></button>
+                  <Link2 :size="18" /><h3>{{ tr('导入订阅') }}</h3>
+                  <button v-if="items.length" type="button" class="icon-btn end" :aria-label="tr('取消添加')" :disabled="adding" @click="toggleForm(false)"><X :size="17" /></button>
                 </div>
-                <label>订阅链接
+                <label>{{ tr('订阅链接') }}
                   <span class="url-field">
-                    <input ref="linkInput" v-model="url" :type="reveal ? 'text' : 'password'" placeholder="粘贴 Clash 订阅链接"
+                    <input ref="linkInput" v-model="url" :type="reveal ? 'text' : 'password'" :placeholder="tr('粘贴 Clash 订阅链接')"
                       autocomplete="off" spellcheck="false" required maxlength="8192" :disabled="adding" />
-                    <button type="button" class="icon-btn" :aria-label="reveal ? '隐藏链接' : '显示链接'" @click="reveal = !reveal">
+                    <button type="button" class="icon-btn" :aria-label="reveal ? tr('隐藏链接') : tr('显示链接')" @click="reveal = !reveal">
                       <component :is="reveal ? EyeOff : Eye" :size="16" />
                     </button>
                   </span>
                 </label>
-                <p v-if="/^http:\/\//i.test(url.trim())" class="warn">HTTP 链接会明文传输订阅信息，建议使用 HTTPS。</p>
-                <label>订阅名称<em>（可选）</em>
-                  <input v-model="alias" maxlength="48" placeholder="留空时使用订阅标题或域名" autocomplete="off" :disabled="adding" />
+                <p v-if="/^http:\/\//i.test(url.trim())" class="warn">{{ tr('HTTP 链接会明文传输订阅信息，建议使用 HTTPS。') }}</p>
+                <label>{{ tr('订阅名称') }}<em>{{ tr('（可选）') }}</em>
+                  <input v-model="alias" maxlength="48" :placeholder="tr('留空时使用订阅标题或域名')" autocomplete="off" :disabled="adding" />
                 </label>
                 <div class="import-actions">
-                  <span class="protection"><LockKeyhole :size="15" />{{ api ? '链接在本机加密保存，不会启用系统代理。' : '请在 Manta 桌面客户端中导入订阅。' }}</span>
+                  <span class="protection"><LockKeyhole :size="15" />{{ api ? tr('链接在本机加密保存，不会启用系统代理。') : tr('请在 Manta 桌面客户端中导入订阅。') }}</span>
                   <button class="primary" :disabled="!api || !!busy || !url.trim()">
-                    <LoaderCircle v-if="adding" class="spin" :size="16" />{{ adding ? '正在导入…' : '导入' }}
+                    <LoaderCircle v-if="adding" class="spin" :size="16" />{{ adding ? tr('正在导入…') : tr('导入') }}
                   </button>
                 </div>
               </form>
@@ -337,68 +338,70 @@ onMounted(async () => {
               :disabled="!!busy || !!action || testing || !api?.strategy" @apply="run('strategy',$event)"
               @detect="command('delay',{scope:'strategy',target:$event})" @cancel="command('cancel')" /></div>
           </div>
-          <div v-for="s in items" :key="s.id" class="plan-wrap">
-            <div>
-              <section class="box plan" :class="{chosen:s.id===activeId}">
-                <div class="plan-head">
-                  <span class="feed"><Rss :size="19" /></span>
-                  <div class="summary"><b :title="s.name">{{ s.name }}</b><small>{{ s.host && s.host !== s.name ? s.host + ' · ' : '' }}{{ s.nodes.length }} 个节点</small></div>
-                  <span v-if="expired(s)" class="badge expired">已过期</span>
-                  <div class="plan-tools">
-                    <button class="choose-plan" :aria-label="'选择订阅 '+s.name" :aria-pressed="s.id===activeId"
-                      :disabled="s.id===activeId || !!busy || !!action || testing" @click="run('activate',s.id)">
-                      <Check v-if="s.id===activeId" :size="14"/>{{ s.id===activeId ? '当前订阅' : '设为当前' }}
-                    </button>
-                    <button class="icon-btn edit" title="编辑订阅" :aria-label="'编辑订阅 ' + s.name" :disabled="!!busy" @click="edit(s.id)"><Pencil :size="16" /></button>
-                    <button v-if="s.type !== 'local'" class="icon-btn update" title="更新订阅" :aria-label="'更新订阅 ' + s.name" :disabled="!!busy" @click="run('refresh', s.id)">
-                      <RefreshCw :size="16" :class="{spin: busy === s.id}" />
-                    </button>
-                    <button class="icon-btn" title="移除订阅" :aria-label="'移除订阅 ' + s.name" :disabled="!!busy" @click="askRemove(s)"><Trash2 :size="16" /></button>
-                  </div>
-                </div>
-                <p v-if="s.description" class="plan-description">{{ s.description }}</p>
-                <div class="quota">
-                  <span>流量用量</span>
-                  <strong>{{ formatBytes(s.usage.used) }}</strong>
-                  <span v-if="s.usage.total">/ {{ formatBytes(s.usage.total) }}</span>
-                  <span v-if="percentage(s.usage) != null" class="end">剩余 {{ formatBytes(Math.max(0, s.usage.total - s.usage.used)) }}</span>
-                  <span v-else-if="s.usage.used != null" class="end">总量未提供</span>
-                </div>
-                <progress v-if="percentage(s.usage) != null" aria-label="套餐用量" max="100" :value="percentage(s.usage)" />
-                <div class="metrics">
-                  <span v-if="s.usage.upload != null"><ArrowUp :size="13" />上传 {{ formatBytes(s.usage.upload) }}</span>
-                  <span v-if="s.usage.download != null"><ArrowDown :size="13" />下载 {{ formatBytes(s.usage.download) }}</span>
-                  <div class="dates">
-                    <span>{{ updatingId === s.id ? '自动更新中…' : '更新于 ' + formatDate(s.updatedAt) }}</span>
-                    <span class="expiry">到期时间 {{ formatDate(s.usage.expiresAt) }}</span>
-                  </div>
-                </div>
-                <p v-if="s.skipped || s.external" class="warn">已跳过 {{ s.skipped }} 个未识别条目和 {{ s.external }} 个外部节点源。</p>
-                <p v-if="!s.revision" class="warn">旧版订阅缺少连接参数，点击刷新图标后可选择节点和测试延迟。</p>
-                <p v-if="autoErrors[s.id]" class="warn">自动更新失败，已保留原订阅，15 分钟后重试。{{ autoErrors[s.id] }}</p>
-              </section>
+        </TransitionGroup>
+        <TransitionGroup tag="div" name="plan" class="plan-grid" @before-leave="pinLeavingCard">
+          <section v-for="s in items" :key="s.id" class="box plan" :class="{chosen:s.id===activeId}">
+            <div class="plan-head">
+              <span class="feed"><Rss :size="16" /></span>
+              <div class="summary">
+                <b :title="s.name">{{ s.name }}</b>
+                <small>
+                  <template v-if="s.host && s.host !== s.name"><span :title="s.host">{{ s.host }}</span> · </template>
+                  <span class="node-total">{{ s.nodes.length }} {{ tr('个节点') }}</span>
+                </small>
+              </div>
+              <div class="plan-tools">
+                <button class="icon-btn edit" :title="tr('编辑订阅')" :aria-label="tr('编辑订阅 ') + s.name" :disabled="!!busy" @click="edit(s.id)"><Pencil :size="14" /></button>
+                <button v-if="s.type !== 'local'" class="icon-btn update" :title="tr('更新订阅')" :aria-label="tr('更新订阅 ') + s.name" :disabled="!!busy" @click="run('refresh', s.id)">
+                  <RefreshCw :size="14" :class="{spin: busy === s.id}" />
+                </button>
+                <button class="icon-btn" :title="tr('移除订阅')" :aria-label="tr('移除订阅 ') + s.name" :disabled="!!busy" @click="askRemove(s)"><Trash2 :size="14" /></button>
+              </div>
             </div>
-          </div>
+            <p v-if="s.description" class="plan-description">{{ s.description }}</p>
+            <div class="quota">
+              <span>{{ tr('已用') }} <strong>{{ formatBytes(s.usage.used) }}</strong><template v-if="s.usage.total"> / {{ formatBytes(s.usage.total) }}</template></span>
+              <span v-if="percentage(s.usage) != null" class="end">{{ tr('剩余') }} {{ formatBytes(Math.max(0, s.usage.total - s.usage.used)) }}</span>
+              <span v-else-if="s.usage.used != null" class="end">{{ tr('总量未提供') }}</span>
+            </div>
+            <progress v-if="percentage(s.usage) != null" :aria-label="tr('套餐用量')" max="100" :value="percentage(s.usage)" />
+            <div class="metrics">
+              <span v-if="s.usage.upload != null" :title="tr('上传')"><ArrowUp :size="13" :aria-label="tr('上传')" />{{ formatBytes(s.usage.upload) }}</span>
+              <span v-if="s.usage.download != null" :title="tr('下载')"><ArrowDown :size="13" :aria-label="tr('下载')" />{{ formatBytes(s.usage.download) }}</span>
+              <button class="choose-plan end" :title="s.host && s.host !== s.name ? s.name + ' · ' + s.host : s.name"
+                :aria-label="tr('选择订阅 ')+s.name" :aria-pressed="s.id===activeId"
+                :disabled="s.id===activeId || !!busy || !!action || testing" @click="run('activate',s.id)">
+                <Check v-if="s.id===activeId" :size="13"/>{{ s.id===activeId ? tr('当前订阅', 'Active') : tr('设为当前') }}
+              </button>
+            </div>
+            <div class="dates">
+              <span>{{ tr('更新于') }}</span><span>{{ updatingId === s.id ? tr('自动更新中…') : formatDate(s.updatedAt) }}</span>
+              <span :class="{expired:expired(s)}">{{ expired(s) ? tr('已过期') : tr('到期时间') }}</span><span class="expiry">{{ formatDate(s.usage.expiresAt) }}</span>
+            </div>
+            <p v-if="s.skipped || s.external" class="warn">{{ tr('已跳过') }} {{ s.skipped }} {{ tr('个未识别条目和') }} {{ s.external }} {{ tr('个外部节点源。') }}</p>
+            <p v-if="!s.revision" class="warn">{{ tr('旧版订阅缺少连接参数，点击刷新图标后可选择节点和测试延迟。') }}</p>
+            <p v-if="autoErrors[s.id]" class="warn">{{ tr('自动更新失败，已保留原订阅，15 分钟后重试。') }}{{ tr(autoErrors[s.id]) }}</p>
+          </section>
         </TransitionGroup>
       </template>
       <template v-if="page === 'nodes' && busy !== 'list'">
-        <p v-if="outdated" class="problem">旧版订阅需在「订阅管理」中更新一次才能连接和测速。</p>
+        <p v-if="outdated" class="problem">{{ tr('旧版订阅需在「订阅管理」中更新一次才能连接和测速。') }}</p>
         <div v-if="!items.length" class="placeholder">
-          <Waypoints :size="30" /><h3>暂无节点</h3>
-          <button class="primary" @click="emit('navigate','subscriptions')">去导入订阅<ChevronRight :size="15" /></button>
+          <Waypoints :size="30" /><h3>{{ tr('暂无节点') }}</h3>
+          <button class="primary" @click="emit('navigate','subscriptions')">{{ tr('去导入订阅') }}<ChevronRight :size="15" /></button>
         </div>
         <template v-else>
           <div class="measure">
-            <h3>节点列表</h3>
-            <span>{{ targets[target] }} · {{ unified ? '统一延迟' : '首次延迟' }}</span>
+            <h3>{{ tr('节点列表') }}</h3>
+            <span>{{ targets[target] }} · {{ unified ? tr('统一延迟') : tr('首次延迟') }}</span>
             <button class="test-page" :disabled="!available || state.tun || (!testing && !pageKeys.length)"
-              title="通过所选节点访问测速地址，最多同时测试 4 个节点"
+              :title="tr('通过所选节点访问测速地址，最多同时测试 4 个节点')"
               @click="testing ? command('cancel') : measure(pageKeys)">
               <LoaderCircle v-if="testing" class="spin" :size="15" /><Activity v-else :size="15" />
-              {{ testing ? '取消 ' + tested + '/' + state.testing.length : '测试本页' }}
+              {{ testing ? tr('取消 ') + tested + '/' + state.testing.length : tr('测试本页') }}
             </button>
           </div>
-          <p v-if="state.tun" class="hint">请关闭 TUN 后测速，避免测试连接再次经过虚拟网卡。</p>
+          <p v-if="state.tun" class="hint">{{ tr('请关闭 TUN 后测速，避免测试连接再次经过虚拟网卡。') }}</p>
           <NodeCards :nodes="rows" :current="current?.key" :grouped="automatic" :switching="switching" :delays="nodeDelays"
             :testing="state.testing" :available="available && !state.tun" :disabled="!available || !!action || !!busy"
             @select="command('select', $event)" @delay="measure" />
@@ -408,32 +411,32 @@ onMounted(async () => {
     </div>
     <Transition name="dashboard-lift">
       <button v-if="page==='subscriptions' && !showForm" class="add-plan floating-glass" :disabled="!!busy" @click="toggleForm(true)">
-        <Plus :size="16"/>添加订阅
+        <Plus :size="16"/>{{ tr('添加订阅') }}
       </button>
     </Transition>
     <Transition name="dashboard-lift">
-      <button v-if="page==='dashboard' && scrolled" class="dashboard-top frost" aria-label="返回顶部" title="返回顶部" @click="scrollTop(true)"><BackTop :size="17"/></button>
+      <button v-if="page==='dashboard' && scrolled" class="dashboard-top frost" :aria-label="tr('返回顶部')" :title="tr('返回顶部')" @click="scrollTop(true)"><BackTop :size="17"/></button>
     </Transition>
-    <ListDock v-if="page==='nodes' && items.length" name="节点" placeholder="搜索地区、节点或地址" title="筛选与测速"
-      v-model:query="search" v-model:index="pageIndex" :size="pageSize" :count="results.length" unit="个节点"
+    <ListDock v-if="page==='nodes' && items.length" :name="tr('节点')" :placeholder="tr('搜索地区、节点或地址')" :title="tr('筛选与测速')"
+      v-model:query="search" v-model:index="pageIndex" :size="pageSize" :count="results.length" :unit="tr('个节点')"
       :scrolled="scrolled" :filtered="!!protocol" @top="scrollTop" @clear="protocol=''">
-          <label>协议<select v-model="protocol" aria-label="筛选协议">
-            <option value="">全部协议</option><option v-for="p in protocols" :key="p">{{ p }}</option>
+          <label>{{ tr('协议') }}<select v-model="protocol" :aria-label="tr('筛选协议')">
+            <option value="">{{ tr('全部协议') }}</option><option v-for="p in protocols" :key="p">{{ p }}</option>
           </select></label>
-          <label>测速地址<select v-model="target" aria-label="测速地址" :disabled="testing">
+          <label>{{ tr('测速地址') }}<select v-model="target" :aria-label="tr('测速地址')" :disabled="testing">
             <option v-for="(label,key) in targets" :value="key" :key="key">{{ label }}</option>
           </select></label>
-          <label>测速方式<select v-model="unified" aria-label="测速方式" :disabled="testing" title="统一延迟尝试复用连接，首次延迟包含建连时间">
-            <option :value="true">统一延迟</option><option :value="false">首次延迟</option>
+          <label>{{ tr('测速方式') }}<select v-model="unified" :aria-label="tr('测速方式')" :disabled="testing" :title="tr('统一延迟尝试复用连接，首次延迟包含建连时间')">
+            <option :value="true">{{ tr('统一延迟') }}</option><option :value="false">{{ tr('首次延迟') }}</option>
           </select></label>
     </ListDock>
     <SubscriptionEditor v-if="editor" :initial="editor" @saved="saved" @close="editor=null" />
-    <dialog ref="removeDialog" aria-label="移除订阅">
-      <h2>移除订阅</h2>
-      <p>确定从本机移除「{{ removal?.name }}」及其节点吗？服务商账户不受影响。</p>
+    <dialog ref="removeDialog" :aria-label="tr('移除订阅')">
+      <h2>{{ tr('移除订阅') }}</h2>
+      <p>{{ tr('确定从本机移除「') }}{{ removal?.name }}{{ tr('」及其节点吗？服务商账户不受影响。') }}</p>
       <div class="actions">
-        <button @click="removeDialog.close()">取消</button>
-        <button class="primary" @click="removeDialog.close(); run('remove', removal.id)">确认移除</button>
+        <button @click="removeDialog.close()">{{ tr('取消') }}</button>
+        <button class="primary" @click="removeDialog.close(); run('remove', removal.id)">{{ tr('确认移除') }}</button>
       </div>
     </dialog>
   </section>
@@ -513,20 +516,23 @@ onMounted(async () => {
 .problem { padding: 11px 15px; background: var(--warning-bg); border-radius: 10px; font-size: 13px }
 .warn { margin-top: 10px }
 .problem, .warn, .expired { color: var(--warning) }
-.expired { background: var(--warning-bg) }
-.feed { display: grid; place-items: center; border-radius: 12px; width: 39px; height: 39px; background: var(--soft) }
-.plan-head b { font-size: 16px; font-weight: 600 }
-.plan-head small { display: block; overflow: hidden; text-overflow: ellipsis; margin-top: 0 }
+.feed { display:grid; place-items:center; border-radius:9px; width:31px; height:31px; background:var(--soft) }
+.plan-head { gap:8px }
+.plan-head b { font-size:14px; font-weight:600 }
+.plan-head small { display:flex; gap:4px; white-space:nowrap; color:var(--muted); font-size:11px }
+.plan-head small span { overflow:hidden; text-overflow:ellipsis }
+.plan-head .node-total { flex:none }
 .plan-head .icon-btn:last-child:hover:enabled { color: var(--danger) }
-.quota { margin: 23px 0 9px; color: var(--secondary); gap: 7px; font-size: 13px; flex-wrap: wrap }
+.quota { margin:14px 0 6px; color:var(--secondary); gap:2px 6px; font-size:12px; flex-wrap:wrap }
 .quota strong { color: var(--ink); font-weight: 600 }
 .end { margin-left: auto }
-progress { width: 100%; display: block; border: 0; height: 6px; appearance: none }
+progress { width:100%; display:block; border:0; height:5px; appearance:none }
 progress::-webkit-progress-bar { background: var(--soft); border-radius: 6px }
 progress::-webkit-progress-value { background: var(--accent); border-radius: 6px }
-.metrics { margin-top: 12px; gap: 6px 14px; flex-wrap: wrap }
-.metrics span { display: inline-flex; align-items: center; gap: 4px }
-.dates { display:flex; margin-left:auto; gap:6px 16px; flex-wrap:wrap }
+.metrics { margin-top:6px; gap:4px 8px; flex-wrap:wrap }
+.metrics span { display:inline-flex; align-items:center; gap:2px }
+.dates { display:grid; grid-template-columns:1fr auto; gap:2px 8px; margin-top:8px; color:var(--muted); font-size:12px }
+.dates span:nth-child(even) { text-align:right }
 .plan-stack { --spacing:16px; margin-bottom:calc(-1 * var(--spacing)) }
 .plan-wrap { display:grid; grid-template-rows:1fr; margin-bottom:var(--spacing) }
 .plan-wrap > div { overflow:hidden; min-height:0 }
@@ -535,22 +541,22 @@ progress::-webkit-progress-value { background: var(--accent); border-radius: 6px
 }
 .entry-leave-active { pointer-events:none }
 .entry-enter-from, .entry-leave-to { grid-template-rows:0fr; margin-bottom:0; opacity:0; transform:translateY(-7px) scale(.99) }
-.plan { position:relative; transition:border-color .24s,background-color .24s }
-.plan.chosen { border-color:light-dark(#bfc9d9,#495465); background:light-dark(#4877ba05,#80acff05) }
-.plan-tools .choose-plan { height:32px; padding:0 10px; font-size:12px; gap:4px }
-.plan-tools .choose-plan::after { content:''; position:absolute; inset:0; border-radius:15px }
-.plan-tools .choose-plan[aria-pressed=true] { color:var(--green); border-color:transparent }
-.plan-tools .icon-btn { position:relative }
-.plan:has(.choose-plan:enabled:hover) { border-color:var(--faint) }
-.plan-tools { display:flex; align-items:center; gap:5px; margin-left:auto }
-.plan-tools button { border:1px solid var(--line); border-radius:9px }
-.plan-tools .update:hover:enabled { color:var(--ink) }
-.plan-head { flex-wrap:wrap }
-.plan-head .summary { min-width:100px }
-.plan-head .summary small { color:var(--muted); font-size:12px }
-@media(max-width:1000px) {
-  .dates { width:100%; margin-top:3px; margin-left:0 }
+.plan-grid {
+  position:relative; display:grid; gap:12px;
+  grid-template-columns:repeat(auto-fill,minmax(min(100%,max(264px,(100% - 24px) / 3)),1fr));
 }
+.plan-grid:empty { display:none }
+.plan { min-width:0; position:relative; padding:14px; border-radius:13px; transition:border-color .24s,background-color .24s }
+.plan-move,.plan-enter-active { transition:transform .28s cubic-bezier(.22,.75,.28,1),opacity .2s }
+.plan-leave-active { position:absolute; transition:transform .18s ease-in,opacity .15s }
+.plan-enter-from,.plan-leave-to { opacity:0; transform:translateY(-7px) scale(.97) }
+.plan.chosen { border-color:light-dark(#bfc9d9,#495465); background:light-dark(#4877ba05,#80acff05) }
+.choose-plan { height:25px; padding:0 7px; font-size:11px; gap:3px; color:var(--ink); background:var(--soft); border-radius:7px }
+.choose-plan[aria-pressed=true] { color:var(--green); background:transparent; padding:0 }
+.choose-plan:enabled::after { content:''; position:absolute; inset:0; border-radius:13px }
+.plan:has(.choose-plan:enabled:hover) { border-color:var(--faint) }
+.plan-tools { position:relative; z-index:1; display:flex; margin-right:-5px }
+.plan-tools .icon-btn { width:26px; height:28px; border-radius:7px }
 .placeholder { display: grid; justify-items: center; gap: 18px; padding-block: 11vh; color: var(--secondary) }
 .test-page { height: 38px; padding: 0 12px; border: 1px solid var(--field-border); border-radius: 9px }
 

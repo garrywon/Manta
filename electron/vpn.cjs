@@ -53,7 +53,7 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
       portWarning = '无法分配或保存默认端口，请在代理设置中手动设置。'
     }
   }
-  let core, selected, operation, testing, closing = false
+  let core, selected, operation, testing, picking, closing = false
   let startedAt, selectionWarning = ''
   let mode = 'global', tunActive = false
   let traffic
@@ -63,7 +63,7 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
   let action = ''
   function state() {
     return {
-      running: !!core?.alive, port: core?.port || 0, preferredPort, portWarning, action,
+      running: !!core?.alive, port: core?.port || 0, preferredPort, portWarning, action, picking:!!picking,
       startedAt, version:core?.version, selectionWarning, autoNode:selected?.members && core?.alive && mode !== 'direct' ? autoNode : undefined,
       candidateCount:selected?.members?.length,
       system: proxy.enabled, pending: proxy.pending,
@@ -90,6 +90,50 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
     const entry = lookup(key)
     if (activeSubscription?.() === 'auto') return entry?.eligible || key === 'auto' ? entry : null
     return activeSubscription && entry?.subscriptionId !== activeSubscription() ? null : entry
+  }
+  async function selectEntry(entry) {
+    if (!entry) return '节点已更新或缺少连接参数，请刷新订阅后重新选择。'
+    if (entry.members?.length === 0) return emptyPool
+    if (core?.alive) await core.select(entry, mode, tunActive)
+    selected = entry
+    autoNode = undefined
+    selectionWarning = !entry.members && memory && !memory.remember(entry) ? '节点已选中，但无法保存到本机。' : ''
+  }
+  async function selectForStartup() {
+    if (selected || mode === 'direct') return
+    const id = activeSubscription?.()
+    if (!id) return '请先导入订阅，或切换至直连模式。'
+    if (id === 'auto') return selectEntry(activeEntry('auto'))
+    if (testing) return '请等待当前测速结束后再开启代理。'
+    const entries = pool().filter(entry => entry.subscriptionId === id && entry.eligible !== false)
+    if (!entries.length) return '当前订阅暂无可用节点，请更新或切换订阅。'
+
+    // Probe through the isolated delay core before taking over Windows proxy settings or TUN.
+    const controller = picking = new AbortController()
+    const timer = setTimeout(() => controller.abort(), 12000)
+    let probe, winner
+    send()
+    try {
+      probe = await launch(directory, true)
+      for (let i = 0; i < entries.length && !controller.signal.aborted; i += 60) {
+        await probe.delays(entries.slice(i, i + 60), (key, ms) => {
+          if (controller.signal.aborted || !Number.isFinite(ms) || ms < 0) return
+          winner = key
+          controller.abort()
+        }, controller.signal, targets.http, true)
+      }
+    } finally {
+      clearTimeout(timer)
+      try { await probe?.stop() }
+      finally { picking = undefined }
+    }
+    if (closing) return '已取消代理启动。'
+    if (!winner) return '未检测到可连接的节点，请手动选择节点或更换订阅。'
+    const entry = activeEntry(winner)
+    if (activeSubscription() !== id || !entry || entry.eligible === false) return '订阅已变更，请重新开启代理。'
+    const error = await selectEntry(entry)
+    send()
+    return error
   }
   // Mihomo schedules health checks itself, including in TUN mode. Poll only its local decision.
   async function inspectChoice() {
@@ -203,7 +247,12 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
         await savePort(key)
         break
       }
-      case 'start': await start(); break
+      case 'start': {
+        const error = await selectForStartup()
+        if (error) return error
+        await start()
+        break
+      }
       case 'restart': return restart()
       case 'mode':
         if (!modes.includes(key)) return '无效的代理模式。'
@@ -214,10 +263,11 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
         break
       case 'tun': {
         if (typeof key !== 'boolean' || key === tunActive) break
-        if (!selected && mode !== 'direct') return '请先选择节点，或使用直连模式。'
         if (key && (proxy.enabled || proxy.pending)) return '请先关闭 Manta 系统代理或处理代理备份。'
         if (key && testing) return '请等待延迟测试结束。'
         if (!key) { await stop(); break }
+        const error = await selectForStartup()
+        if (error) return error
         const previousPort = core?.port
         if (core) await stop()
         try {
@@ -267,26 +317,19 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
         selectionWarning = ''
         break
       }
-      case 'select': {
-        const entry = activeEntry(key)
-        if (!entry) return '节点已更新或缺少连接参数，请刷新订阅后重新选择。'
-        if (entry.members?.length === 0) return emptyPool
-        if (core?.alive) await core.select(entry, mode, tunActive)
-        selected = entry
-        autoNode = undefined
-        selectionWarning = !entry.members && memory && !memory.remember(entry) ? '节点已选中，但无法保存到本机。' : ''
-        break
-      }
-      case 'enable':
+      case 'select': return selectEntry(activeEntry(key))
+      case 'enable': {
         if (tunActive) return '请先关闭 TUN 模式。'
-        if (!selected && mode !== 'direct') return '请先选择一个节点或使用直连模式。'
         if (proxy.enabled) break
         if (proxy.pending) return recovery
+        const error = await selectForStartup()
+        if (error) return error
         await start()
         await core.check(selected)
         if (closing || !core?.alive) return '已取消系统代理启动。'
         await proxy.enable(core, code => send(code === 3 ? changed : proxy.pending ? recovery : '系统代理已关闭。'))
         break
+      }
       case 'disable': if (proxy.enabled && await stop() === 3) return changed; break
       case 'recover': if (await proxy.recover() === 3) return changed; break
       case 'stop': if (await stop() === 3) return changed; break
@@ -331,6 +374,7 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
     }
     if (kind === 'cancel') { await cancel(); return { state: state() } }
     if (kind === 'delay') {
+      if (picking) return {error:'正在选择可用节点，请稍候。'}
       if (action === 'restart') return {error:'请等待内核重启完成。'}
       if (testing) return { error: '正在测试延迟。' }
       const strategy = value?.scope === 'strategy'
@@ -390,6 +434,7 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
     },
     async shutdown() {
       closing = true
+      picking?.abort()
       await cancel()
       await Promise.allSettled([operation, testing?.done])
       try { await stop() }

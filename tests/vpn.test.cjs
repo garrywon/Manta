@@ -3,7 +3,7 @@ const assert = require('node:assert/strict')
 const { createVpn } = require('../electron/vpn.cjs')
 const { parseSubscription } = require('../electron/subscription-parser.cjs')
 
-function fixture() {
+function fixture(options = {}) {
   const events = []
   const callbacks = {}
   const proxy = {
@@ -23,12 +23,73 @@ function fixture() {
         async stop() { events.push(probe ? 'probe-end' : 'stop') },
         async check() { events.push('check') },
         async select(entry) { if (entry.node.key === 'invalid') throw Error('private') },
-        async delays(entries, progress) { for (const entry of entries) progress(entry.node.key, 45) }
+        async delays(entries, progress, signal) {
+          if (callbacks.probe) return callbacks.probe(entries, progress, signal)
+          for (const entry of entries) progress(entry.node.key, 45)
+        }
       }
-    }
+    },
+    ...options
   })
   return { vpn, events, callbacks, proxy }
 }
+
+function noSelection() {
+  const entries = ['other','expired','timeout','ok','later'].map(key => ({
+    node:{key,name:key}, subscriptionId:key==='other'?'B':'A', eligible:key!=='expired'
+  }))
+  const remembered = []
+  const instance = fixture({
+    activeSubscription: () => 'A',
+    pool: () => entries,
+    lookup: key => entries.find(entry => entry.node.key===key),
+    memory: { get: () => undefined, remember: entry => remembered.push(entry.node.key) }
+  })
+  return { ...instance, remembered, entries }
+}
+
+test('startup selects and remembers the first responsive node in the active subscription', async () => {
+  for (const kind of ['enable','tun','start']) {
+    const {vpn,events,callbacks,remembered} = noSelection()
+    callbacks.probe = (candidates, report, signal) => {
+      assert.equal(vpn.state().picking,true)
+      assert.equal(vpn.state().running,false)
+      assert.deepEqual(candidates.map(e=>e.node.key),['timeout','ok','later'])
+      report('timeout',null)
+      report('ok',42)
+      assert.equal(signal.aborted,true)
+      report('later',10)
+    }
+    const {state,error} = await vpn.command(kind,true)
+    assert.equal(error,undefined)
+    assert.equal(state.current.key,'ok')
+    assert.equal(state.system,kind==='enable')
+    assert.equal(state.tun,kind==='tun')
+    assert.ok(state.running && !state.picking)
+    assert.equal(events.find(e=>typeof e==='string'),'probe-end')
+    await vpn.command('stop')
+    assert.equal((await vpn.command(kind,true)).error,undefined)
+    assert.equal(events.filter(e=>e==='probe-end').length,1)
+    assert.deepEqual(remembered,['ok'])
+    await vpn.shutdown()
+  }
+})
+
+test('failed checks or a removed winner leave the proxy and selection untouched', async () => {
+  for (const removed of [false,true]) {
+    const {vpn,events,callbacks,remembered,entries} = noSelection()
+    callbacks.probe = (candidates, report) => {
+      for (const entry of candidates) report(entry.node.key,removed ? 50 : null)
+      if (removed) entries.length=0
+    }
+    const {state,error} = await vpn.command('enable')
+    assert.match(error,removed ? /订阅已变更/ : /未检测到可连接/)
+    assert.ok(!state.current && !state.picking && !state.running && !state.system)
+    assert.deepEqual(remembered,[])
+    assert.deepEqual(events.filter(e=>typeof e==='string'),['probe-end'])
+    await vpn.shutdown()
+  }
+})
 
 test('restart releases the previous PID, keeps the selected node and mode, and never starts an idle core',async()=>{
   const {vpn,events,proxy} = fixture()

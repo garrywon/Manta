@@ -41,7 +41,9 @@ test('tray reflects the actual node and system state, proxy commands go to a fak
   const actions = []
   const views = [{name:'A',nodes:Array.from({length:25},(_,i)=>({name:'Node&'+i,key:'k'+i}))}]
   const menu = state => vpnMenu(state,views,(kind,key)=>actions.push([kind,key]))
-  assert.equal(menu({})[0].enabled,false)
+  assert.equal(menu({})[0].enabled,true)
+  assert.equal(vpnMenu({},[],()=>{})[0].enabled,false)
+  assert.equal(menu({testing:['k0']})[0].enabled,false)
   assert.equal(menu({mode:'direct',running:true})[0].enabled,true)
   assert.equal(menu({mode:'direct',running:true,tun:true})[0].enabled,false)
   const current = {key:'k0',name:'Node&0'}

@@ -1,16 +1,17 @@
 <script setup>
+import { tr } from './i18n.js'
 import { computed, ref, onUnmounted } from 'vue'
 
 const controls = window.windowControls
 const maximized = ref(false)
-const toggleLabel = computed(() => maximized.value ? '向下还原' : '最大化')
+const toggleLabel = computed(() => maximized.value ? tr('向下还原') : tr('最大化'))
 const unsubscribe = controls?.onMaximized(value => { maximized.value = value })
 onUnmounted(() => unsubscribe?.())
 </script>
 
 <template>
-  <div v-if="controls" class="window-controls" role="group" aria-label="窗口控制">
-    <button title="最小化" aria-label="最小化" @click="controls.minimize()">
+  <div v-if="controls" class="window-controls" role="group" :aria-label="tr('窗口控制')">
+    <button :title="tr('最小化')" :aria-label="tr('最小化')" @click="controls.minimize()">
       <svg viewBox="0 0 14 14" aria-hidden="true"><path d="M2 7.5h10" /></svg>
     </button>
     <button :title="toggleLabel" :aria-label="toggleLabel" @click="controls.toggleMaximize()">
@@ -22,7 +23,7 @@ onUnmounted(() => unsubscribe?.())
         <rect v-else x="2.5" y="2.5" width="9" height="9" rx="1.4" />
       </svg>
     </button>
-    <button class="close-window" title="关闭窗口并隐藏到托盘" aria-label="关闭窗口" @click="controls.close()">
+    <button class="close-window" :title="tr('关闭窗口并隐藏到托盘')" :aria-label="tr('关闭窗口')" @click="controls.close()">
       <svg viewBox="0 0 14 14" aria-hidden="true"><path d="m2.5 2.5 9 9m0-9-9 9" /></svg>
     </button>
   </div>

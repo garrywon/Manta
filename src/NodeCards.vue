@@ -1,4 +1,5 @@
 <script setup>
+import { tr } from './i18n.js'
 import { Globe2, LoaderCircle } from 'lucide-vue-next'
 import { displayNodeName } from './regions.mjs'
 import LatencyTag from './LatencyTag.vue'
@@ -17,7 +18,7 @@ const pending = n => props.testing.includes(n.key) && !(n.key in props.delays)
   <div class="node-list">
     <section v-for="(n,i) in nodes" :key="n.key || i" class="node-card" :class="{ chosen: active(n) }">
       <button class="pick" :disabled="disabled || !n.key || active(n)"
-        :aria-label="'选择节点 ' + n.name" :aria-pressed="active(n)"
+        :aria-label="tr('选择节点 ') + n.name" :aria-pressed="active(n)"
         :title="[n.name, n.source, n.server + ':' + n.port].join(' · ')" @click="emit('select', n.key)">
         <span class="heading">
           <LoaderCircle v-if="switching && switching === n.key" class="spin" :size="16" />
@@ -28,13 +29,13 @@ const pending = n => props.testing.includes(n.key) && !(n.key in props.delays)
         <span class="protocol">{{ n.protocol }}<template v-if="grouped"> · {{ n.source }}</template></span>
       </button>
       <button class="delay" :disabled="!available || !n.key || !!testing.length"
-        :aria-label="'测试延迟 ' + n.name" title="单独测试延迟，不切换线路" @click="emit('delay',[n.key])">
+        :aria-label="tr('测试延迟 ') + n.name" :title="tr('单独测试延迟，不切换线路')" @click="emit('delay',[n.key])">
         <LoaderCircle v-if="pending(n)" class="spin" :size="13" />
         <LatencyTag v-else-if="n.key && n.key in delays" :ms="delays[n.key]"/>
-        <template v-else>{{ n.key ? '测速' : '不可用' }}</template>
+        <template v-else>{{ n.key ? tr('测速') : tr('不可用') }}</template>
       </button>
     </section>
-    <p v-if="!nodes.length" class="no-match">没有符合条件的节点</p>
+    <p v-if="!nodes.length" class="no-match">{{ tr('没有符合条件的节点') }}</p>
   </div>
 </template>
 

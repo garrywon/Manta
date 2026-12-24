@@ -1,4 +1,5 @@
 <script setup>
+import { tr } from './i18n.js'
 import { computed, ref, watch } from 'vue'
 import ListDock from './ListDock.vue'
 import { ArrowDown, ArrowUp, Unplug, X } from 'lucide-vue-next'
@@ -37,40 +38,40 @@ async function disconnect(id) {
   closing.value = id
   try {
     const { error } = await window.vpn.disconnect(id)
-    emit('notify', {ok:!error, message:error || (id === 'all' ? '已断开全部连接。' : '已断开连接。')})
-  } catch { emit('notify', {ok:false, message:'断开失败，请检查内核状态。'}) }
+    emit('notify', {ok:!error, message:error || (id === 'all' ? tr('已断开全部连接。') : tr('已断开连接。'))})
+  } catch { emit('notify', {ok:false, message:tr('断开失败，请检查内核状态。')}) }
   finally { closing.value = '' }
 }
 </script>
 
 <template>
   <section v-if="!running" class="traffic-box blank">
-    <p>开启代理后可查看活动连接。点击左下角按钮展开实时流量。</p>
-    <button class="primary" @click="emit('nodes')">选择节点</button>
+    <p>{{ tr('开启代理后可查看活动连接。点击左下角按钮展开实时流量。') }}</p>
+    <button class="primary" @click="emit('nodes')">{{ tr('选择节点') }}</button>
   </section>
   <section v-else class="traffic-box">
-    <p v-if="stats?.unavailable" class="stale" role="status">读取失败，正在重试…</p>
+    <p v-if="stats?.unavailable" class="stale" role="status">{{ tr('读取失败，正在重试…') }}</p>
     <div class="head">
-      <h3>活动连接 <small>{{ rows.length }}</small></h3>
-      <ListDock name="连接" placeholder="搜索地址、进程或协议" v-model:query="query" v-model:index="index"
-        :size="size" :count="matches.length" unit="条连接" :scrolled="scrolled" :filtered="!!(network || process)"
+      <h3>{{ tr('活动连接') }} <small>{{ rows.length }}</small></h3>
+      <ListDock :name="tr('连接')" :placeholder="tr('搜索地址、进程或协议')" v-model:query="query" v-model:index="index"
+        :size="size" :count="matches.length" :unit="tr('条连接')" :scrolled="scrolled" :filtered="!!(network || process)"
         @top="emit('top',$event)" @clear="network=process=''">
-        <label>协议<select v-model="network" aria-label="连接协议">
-          <option value="">全部协议</option><option v-for="n in networks" :key="n">{{ n }}</option>
+        <label>{{ tr('协议') }}<select v-model="network" :aria-label="tr('连接协议')">
+          <option value="">{{ tr('全部协议') }}</option><option v-for="n in networks" :key="n">{{ n }}</option>
           <option v-if="network && !networks.includes(network)">{{ network }}</option>
         </select></label>
-        <label>进程<select v-model="process" aria-label="连接进程">
-          <option value="">全部进程</option><option v-for="p in processes" :key="p">{{ p }}</option>
+        <label>{{ tr('进程') }}<select v-model="process" :aria-label="tr('连接进程')">
+          <option value="">{{ tr('全部进程') }}</option><option v-for="p in processes" :key="p">{{ p }}</option>
           <option v-if="process && !processes.includes(process)">{{ process }}</option>
         </select></label>
       </ListDock>
       <button class="refresh" :disabled="!rows.length || !!closing || stats?.unavailable" @click="confirm.showModal()">
-        <Unplug :size="14" />断开全部
+        <Unplug :size="14" />{{ tr('断开全部') }}
       </button>
     </div>
     <div v-if="stats?.history" class="totals">
-      <ArrowDown :size="13" />累计下载 {{ formatBytes(stats.download) }}
-      <ArrowUp :size="13" />累计上传 {{ formatBytes(stats.upload) }}
+      <ArrowDown :size="13" />{{ tr('累计下载') }} {{ formatBytes(stats.download) }}
+      <ArrowUp :size="13" />{{ tr('累计上传') }} {{ formatBytes(stats.upload) }}
     </div>
     <div class="connection-grid">
     <div v-for="c in page" :key="c.id" class="connection">
@@ -81,17 +82,17 @@ async function disconnect(id) {
       <div class="volume"><span><ArrowDown :size="12" />{{ formatBytes(c.download) }}</span>
         <span><ArrowUp :size="12" />{{ formatBytes(c.upload) }}</span></div>
       <small>{{ age(c.start) }}</small>
-      <button class="icon-btn" :aria-label="'断开 ' + c.host" title="断开连接" :disabled="!!closing || stats?.unavailable" @click="disconnect(c.id)"><X :size="15" /></button>
+      <button class="icon-btn" :aria-label="tr('断开 ') + c.host" :title="tr('断开连接')" :disabled="!!closing || stats?.unavailable" @click="disconnect(c.id)"><X :size="15" /></button>
     </div>
     </div>
-    <p v-if="!matches.length" class="blank">{{ rows.length ? '没有匹配的连接' : stats?.unavailable ? '暂时无法读取连接' : '暂无活动连接' }}</p>
+    <p v-if="!matches.length" class="blank">{{ rows.length ? tr('没有匹配的连接') : stats?.unavailable ? tr('暂时无法读取连接') : tr('暂无活动连接') }}</p>
   </section>
-  <dialog ref="confirm" aria-label="断开全部连接">
-    <h2>断开全部连接？</h2>
-    <p>将断开此刻通过 Manta 的所有连接，包括搜索结果之外的连接。正在进行的下载可能中断，应用也可能自动重连。</p>
+  <dialog ref="confirm" :aria-label="tr('断开全部连接')">
+    <h2>{{ tr('断开全部连接？') }}</h2>
+    <p>{{ tr('将断开此刻通过 Manta 的所有连接，包括搜索结果之外的连接。正在进行的下载可能中断，应用也可能自动重连。') }}</p>
     <div class="actions">
-      <button @click="confirm.close()">取消</button>
-      <button class="primary" :disabled="!rows.length || stats?.unavailable" @click="confirm.close(); disconnect('all')">确认断开</button>
+      <button @click="confirm.close()">{{ tr('取消') }}</button>
+      <button class="primary" :disabled="!rows.length || stats?.unavailable" @click="confirm.close(); disconnect('all')">{{ tr('确认断开') }}</button>
     </div>
   </dialog>
 </template>

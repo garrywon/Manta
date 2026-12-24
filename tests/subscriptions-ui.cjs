@@ -52,8 +52,8 @@ async function test() {
     await page.evaluate(()=>{
       window.cardTransitions = []
       document.addEventListener('transitionrun', e=>{
-        if (e.target.matches('.plan-wrap') && e.target.querySelector('.plan') && e.propertyName==='opacity') {
-          window.cardTransitions.push(e.target.classList.contains('entry-enter-active') ? 'added' : 'removed')
+        if (e.target.matches('.plan') && e.propertyName==='opacity') {
+          window.cardTransitions.push(e.target.classList.contains('plan-enter-active') ? 'added' : 'removed')
         }
       })
     })

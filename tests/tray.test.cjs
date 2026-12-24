@@ -1,6 +1,20 @@
 const { test } = require('node:test')
 const assert = require('node:assert/strict')
 const { profileMenu, trayMenu } = require('../electron/tray.cjs')
+const { setLanguage } = require('../electron/language.cjs')
+
+test('tray switches languages without translating subscription or node names', t=>{
+  t.after(()=>setLanguage('zh-CN'))
+  const views = [{id:'a',name:'规则',nodes:[{name:'直连',key:'x'}]}]
+  const menu = () => trayMenu({state:{mode:'direct'}, views, nodeViews:views, shortcuts:[], folders:[]})
+  setLanguage('en')
+  const entries = menu()
+  assert.equal(entries[0].label,'Dashboard')
+  assert.equal(entries.find(item=>item.label==='Subscriptions').submenu[1].label,'规则')
+  assert.equal(entries.find(item=>item.label==='Switch node').submenu[0].label,'直连')
+  setLanguage('zh-CN')
+  assert.equal(menu()[0].label,'仪表板')
+})
 
 test('native tray routes mode, TUN, subscription and restart actions and locks incompatible changes',()=>{
   const calls = []
@@ -23,6 +37,10 @@ test('native tray routes mode, TUN, subscription and restart actions and locks i
   assert.deepEqual(calls,[['mode','global'],['mode','direct'],['tun',true],['restart'],['activate','auto']])
   assert.equal(item('TUN 模式',{system:true}).enabled,false)
   assert.equal(item('系统代理',{tun:true}).enabled,false)
+  const noChoice = {running:false,current:undefined}
+  assert.equal(item('系统代理',noChoice).enabled,true)
+  assert.equal(item('TUN 模式',noChoice).enabled,true)
+  assert.equal(item('更多',noChoice).submenu[0].enabled,true)
   for (const state of [{running:false},{testing:['j']},{action:'restart'},{pending:true}]) {
     assert.equal(item('重启内核',state).enabled,false)
   }
