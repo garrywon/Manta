@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="256" height="256">
+  <g fill="none" stroke="#8495b7" stroke-width="4.8" stroke-linecap="round" stroke-linejoin="round">
+    <path id="wings" d="M32 43C25 34 9 35 3 15C16 20 25 21 26 7Q32 17 38 7C39 21 48 20 61 15C55 35 39 34 32 43M32 43C30 49 32 55 39 58"/>
+    <path id="chevron" d="M21 25Q27 26 32 31Q37 26 43 25"/>
+  </g>
+</svg>

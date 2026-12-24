@@ -1,0 +1,50 @@
+# Node.js / Vite
+node_modules/
+.vite/
+/.npm/
+/dist/
+/release/
+*.log
+
+# 测试报告、隔离的 Electron 用户目录及中断后遗留的测试文件
+/test-results/
+/playwright-report/
+/coverage/
+/hmr-*.css
+/tests/mock-proxy-*.dat
+
+# npm run core:install 可恢复内核。保留离线规则、许可证及来源说明。
+/core/mihomo.exe
+/core/*.zip
+
+# Manta 本地运行数据和代理备份
+proxy-core/
+delay-core/
+subscriptions.v*.dat
+subscriptions.v*.dat.tmp
+last-nodes.json
+last-nodes.json.tmp
+mixed-port.json
+mixed-port.json.tmp
+system-proxy.dpapi
+
+# 本地环境和签名凭据
+.env
+.env.*
+!.env.example
+!.env.*.example
+*.pfx
+*.p12
+*.key
+
+# 编辑器与系统文件
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/tasks.json
+!.vscode/launch.json
+*.swp
+*.swo
+Thumbs.db
+Desktop.ini
+.DS_Store

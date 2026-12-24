@@ -1,0 +1,400 @@
+const { launchCore, checkPort } = require('./mihomo.cjs')
+const fs = require('node:fs')
+const path = require('node:path')
+const { monitor } = require('./traffic.cjs')
+const { modes, targets } = require('./routing.cjs')
+
+const changed = '系统代理已被其他程序更改，已保留外部设置。'
+const recovery = '未能确认原系统代理已恢复，请尝试恢复备份或检查 Windows 代理设置。'
+const errors = {
+  port: '无法保存端口设置，请检查数据目录权限。',
+  reconcile: '新参数载入失败，已保留原节点配置。',
+  mode: '模式切换失败，请检查当前节点及内核状态。',
+  tun: 'TUN 配置未生效，请检查虚拟网卡和其他 VPN 是否冲突。',
+  start: '无法启动本机代理，请检查代理文件及端口。',
+  restart: '内核重启失败，请检查内核文件、端口和代理状态。',
+  select: '节点参数不受支持或配置无效，请更新订阅或选择其他节点。',
+  enable: '无法开启系统代理，请检查内核状态和 Windows 代理权限。',
+  disable: recovery, recover: recovery, stop: recovery,
+  delay: '无法完成延迟测试，请检查内核文件或更新订阅。'
+}
+
+const { matchNode } = require('./node-memory.cjs')
+
+function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription, memory, lightweight, launch = launchCore }) {
+  const portFile = directory && path.join(directory, 'mixed-port.json')
+  const validPort = value => Number.isInteger(value) && value >= 0 && value <= 65535
+  let preferredPort = 0
+  let hasPortSetting = false
+  let portWarning = ''
+  if (portFile && fs.existsSync(portFile)) {
+    try {
+      const value = JSON.parse(fs.readFileSync(portFile,'utf8'))
+      if (validPort(value)) {
+        preferredPort = value
+        hasPortSetting = true // An explicitly saved zero means automatic on every launch.
+      }
+    } catch { /* Re-create an unreadable preference on startup. */ }
+  }
+  async function savePort(value) {
+    await fs.promises.writeFile(portFile + '.tmp', JSON.stringify(value))
+    await fs.promises.rename(portFile + '.tmp', portFile)
+    preferredPort = value
+    hasPortSetting = true
+    portWarning = ''
+  }
+  async function initializePort() {
+    if (!portFile || hasPortSetting) return
+    try {
+      // Ask the OS for an unused loopback port. Only Mihomo listens after activation.
+      const [free] = await checkPort(0)
+      await savePort(free)
+    } catch {
+      portWarning = '无法分配或保存默认端口，请在代理设置中手动设置。'
+    }
+  }
+  let core, selected, operation, testing, closing = false
+  let startedAt, selectionWarning = ''
+  let mode = 'global', tunActive = false
+  let traffic
+  let autoNode, inspecting = false
+  let historyTime = 0
+  const emptyPool = '指定范围内暂无可用节点，请更新订阅或调整自动选择地区。'
+  let action = ''
+  function state() {
+    return {
+      running: !!core?.alive, port: core?.port || 0, preferredPort, portWarning, action,
+      startedAt, version:core?.version, selectionWarning, autoNode:selected?.members && core?.alive && mode !== 'direct' ? autoNode : undefined,
+      candidateCount:selected?.members?.length,
+      system: proxy.enabled, pending: proxy.pending,
+      mode, tun: tunActive, ruleCount: selected?.rules?.length || 0,
+      current: selected && { key: selected.node.key, name: selected.node.name, protocol:selected.node.protocol, port:selected.node.port,
+        source: selected.source, subscriptionId: selected.subscriptionId },
+      testing: testing?.keys || [], strategyTest:testing?.target
+    }
+  }
+  const send = error => { if (!closing) notify({ state: state(), error }) }
+  // Restore only an idle selection. Never start a listener or reroute a live connection.
+  function syncSubscription() {
+    if (core?.alive || !activeSubscription) return
+    const id = activeSubscription()
+    if (selected && selected.subscriptionId === id) return
+    const key = id === 'auto' ? 'auto' : id && memory?.get(id)
+    const restored = key && activeEntry(key)
+    if (!selected && !restored) return
+    selected = restored || undefined
+    selectionWarning = selected?.members?.length === 0 ? emptyPool : ''
+    send()
+  }
+  function activeEntry(key) {
+    const entry = lookup(key)
+    if (activeSubscription?.() === 'auto') return entry?.eligible || key === 'auto' ? entry : null
+    return activeSubscription && entry?.subscriptionId !== activeSubscription() ? null : entry
+  }
+  // Mihomo schedules health checks itself, including in TUN mode. Poll only its local decision.
+  async function inspectChoice() {
+    if (inspecting || closing || action || !core?.alive || !selected?.members) return
+    if (Date.now() >= selected.expiresAt) {
+      await command('reconcile', {id:'auto'})
+      return
+    }
+    if (mode === 'direct' || !selected.members.length) return
+    const owner = core, group = selected
+    inspecting = true
+    try {
+      const next = await owner.automaticChoice()
+      if (core !== owner || selected !== group || action || closing) return
+      if (next?.key !== autoNode?.key || next?.checkedAt !== autoNode?.checkedAt || next?.alive !== autoNode?.alive) {
+        autoNode = next
+        historyTime = 0
+        send()
+      }
+      // Read existing samples, including those of candidates that were not selected.
+      if (!testing && Date.now() - historyTime >= 5000) {
+        const samples = await owner.automaticDelays()
+        if (core !== owner || selected !== group || action || closing || testing || mode === 'direct') return
+        historyTime = Date.now()
+        notify({samples,target:group.strategy.target})
+      }
+    } catch { /* The next local traffic tick retries the controller read. */ }
+    finally { inspecting = false }
+  }
+  async function start(elevated = false, port) {
+    if (core?.alive) return
+    if (selected?.members) {
+      selected = lookup('auto')
+      autoNode = undefined
+      if (!selected.members.length && mode !== 'direct') throw Error(emptyPool)
+    }
+    await initializePort()
+    if (portWarning) throw Error(portWarning)
+    core = await launch(directory, false, async () => {
+      tunActive = false
+      traffic?.stop()
+      traffic = undefined
+      core = startedAt = undefined
+      syncSubscription()
+      try { await proxy.disable() } catch { /* The recovery file is checked below. */ }
+      send(proxy.pending ? recovery : '代理意外停止，请检查系统代理后重新连接。')
+    }, port ?? preferredPort, elevated)
+    try {
+      if (closing) throw Error('Stopped')
+      if (selected || mode === 'direct') await core.select(selected || null, mode, elevated)
+      if (elevated) await core.check(selected)
+      if (closing || !core?.alive) throw Error('Stopped')
+      tunActive = elevated
+    } catch (error) {
+      await core?.stop()
+      core = undefined
+      throw error
+    }
+    startedAt = Date.now()
+    traffic = monitor(core, data => {
+      notify({ traffic: data })
+      if (selected?.members) void inspectChoice()
+    }, lightweight)
+  }
+  async function stop(restarting = false) {
+    const code = await proxy.disable()
+    if (restarting && code === 3) return code
+    traffic?.stop()
+    traffic = undefined
+    if (core) {
+      if (tunActive && core.alive) await core.select(selected, mode, false).catch(() => {})
+      await core?.stop()
+    }
+    tunActive = false
+    core = startedAt = undefined
+    if (!restarting) syncSubscription()
+    return code
+  }
+  async function restart() {
+    if (!core?.alive) return '内核未运行，请先开启代理。'
+    if (testing) return '请等待测速结束后再重启内核。'
+    if (proxy.pending) return recovery
+    const system = proxy.enabled, tun = tunActive
+    if (preferredPort && preferredPort !== core.port) await checkPort(preferredPort)
+    if (closing || !core?.alive || system !== proxy.enabled) return '代理状态已更改，已取消重启。'
+    // Release the old PID's Windows proxy lease before stopping the listener.
+    // Keep the live selection even if the user is browsing another subscription.
+    if (await stop(true) === 3) return changed + ' 已取消重启。'
+    if (closing) return '已取消重启。'
+    try {
+      await start(tun)
+      if (system) {
+        const error = await perform('enable')
+        if (error) {
+          await stop(true)
+          return error
+        }
+      }
+    } catch (error) {
+      if (core && !proxy.enabled) await stop(true)
+      if (error.code === 'ELEVATION_CANCELLED') return '已取消管理员授权，TUN 已停止。'
+      if (error.code === 'ELEVATION_TIMEOUT') return '管理员授权超时，TUN 已停止。'
+      throw error
+    }
+  }
+  async function perform(kind, key) {
+    switch (kind) {
+      case 'port': {
+        if (!validPort(key)) return '端口必须为 1 至 65535 的整数，或选择自动分配。'
+        if (key && core?.port !== key) await checkPort(key)
+        await savePort(key)
+        break
+      }
+      case 'start': await start(); break
+      case 'restart': return restart()
+      case 'mode':
+        if (!modes.includes(key)) return '无效的代理模式。'
+        if (key !== 'direct' && selected?.members?.length === 0) return emptyPool
+        if (key !== 'direct' && !selected && (proxy.enabled || tunActive)) return '请先选择代理节点。'
+        if (core?.alive) await core.select(selected, key, tunActive)
+        mode = key
+        break
+      case 'tun': {
+        if (typeof key !== 'boolean' || key === tunActive) break
+        if (!selected && mode !== 'direct') return '请先选择节点，或使用直连模式。'
+        if (key && (proxy.enabled || proxy.pending)) return '请先关闭 Manta 系统代理或处理代理备份。'
+        if (key && testing) return '请等待延迟测试结束。'
+        if (!key) { await stop(); break }
+        const previousPort = core?.port
+        if (core) await stop()
+        try {
+          await start(true)
+        } catch (error) {
+          if (previousPort && !closing) {
+            try { await start(false, previousPort) }
+            catch { return 'TUN 未开启，原本机代理端口恢复失败，请检查端口占用。' }
+          }
+          if (error.code === 'ELEVATION_CANCELLED') return '已取消管理员授权，TUN 未开启。'
+          if (error.code === 'ELEVATION_TIMEOUT') return '等待管理员授权超时，TUN 未开启。'
+          if (error.code === 'ELEVATION_FAILED') return '无法启动 TUN 管理员进程，请检查 Windows 授权和内核文件。'
+          throw error
+        }
+        break
+      }
+      case 'reconcile': {
+        if (selected?.members) {
+          const next = lookup('auto')
+          const changed = next.members.length !== selected.members.length ||
+            next.members.some((entry,i) => entry.node.key !== selected.members[i].node.key)
+          if (core?.alive && changed) {
+            try { await core.select(next,mode,tunActive) }
+            catch { selectionWarning = errors.reconcile; break }
+          }
+          if (changed) autoNode = undefined
+          selected = next
+          selectionWarning = next.members.length ? '' : emptyPool
+          break
+        }
+        if (!selected || selected.subscriptionId !== key.id) break
+        if (!key.nodes) {
+          if (!core?.alive) { selected = undefined; selectionWarning = '' }
+          break
+        }
+        const matched = key.nodes.find(n => n.key === selected.node.key) || matchNode(selected.node, key.nodes)
+        const entry = matched && lookup(matched.key)
+        if (!entry) {
+          selectionWarning = '订阅中无法唯一匹配原节点，已保留原配置。'
+          break
+        }
+        if (core?.alive && entry.node.key !== selected.node.key) {
+          try { await core.select(entry, mode, tunActive) }
+          catch { selectionWarning = errors.reconcile; break }
+        }
+        selected = entry
+        selectionWarning = ''
+        break
+      }
+      case 'select': {
+        const entry = activeEntry(key)
+        if (!entry) return '节点已更新或缺少连接参数，请刷新订阅后重新选择。'
+        if (entry.members?.length === 0) return emptyPool
+        if (core?.alive) await core.select(entry, mode, tunActive)
+        selected = entry
+        autoNode = undefined
+        selectionWarning = !entry.members && memory && !memory.remember(entry) ? '节点已选中，但无法保存到本机。' : ''
+        break
+      }
+      case 'enable':
+        if (tunActive) return '请先关闭 TUN 模式。'
+        if (!selected && mode !== 'direct') return '请先选择一个节点或使用直连模式。'
+        if (proxy.enabled) break
+        if (proxy.pending) return recovery
+        await start()
+        await core.check(selected)
+        if (closing || !core?.alive) return '已取消系统代理启动。'
+        await proxy.enable(core, code => send(code === 3 ? changed : proxy.pending ? recovery : '系统代理已关闭。'))
+        break
+      case 'disable': if (proxy.enabled && await stop() === 3) return changed; break
+      case 'recover': if (await proxy.recover() === 3) return changed; break
+      case 'stop': if (await stop() === 3) return changed; break
+      default: return '未知操作。'
+    }
+  }
+
+  async function measure(job, entries) {
+    try {
+      const signal = job.cancel.signal
+      const progress = (key,ms) => {
+        if (!signal.aborted) notify(job.target ? {samples:{[key]:ms},target:job.target} : {key,ms})
+      }
+      if (job.live) {
+        await job.live.testLoaded(job.members, progress, signal, job.url)
+        if (job.live !== core || job.group !== selected || mode === 'direct') return errors.delay
+      }
+      if (!entries.length || signal.aborted) return
+      job.probe = await launch(directory, true)
+      for (let i=0; i<entries.length && !signal.aborted; i+=60) {
+        await job.probe.delays(entries.slice(i,i+60), progress, signal, job.url, job.unified)
+        if (!job.probe.alive && !signal.aborted) return errors.delay
+      }
+    } catch { if (!job.cancel.signal.aborted) return errors.delay }
+    finally {
+      await job.probe?.stop()
+      testing = undefined
+      send()
+    }
+  }
+  function cancel() {
+    testing?.cancel.abort()
+    return testing?.probe?.stop()
+  }
+  async function command(kind, value) {
+    if (kind === 'status') return { state: state(), traffic: traffic?.value }
+    if (closing) return { error: '正在退出 Manta。' }
+    if (kind === 'disconnect') {
+      if (!traffic || !core?.alive) return { error: 'Mihomo 未运行。' }
+      try { await traffic.close(value); return {} }
+      catch { return { error: '连接已结束或无法断开，请检查连接列表。' } }
+    }
+    if (kind === 'cancel') { await cancel(); return { state: state() } }
+    if (kind === 'delay') {
+      if (action === 'restart') return {error:'请等待内核重启完成。'}
+      if (testing) return { error: '正在测试延迟。' }
+      const strategy = value?.scope === 'strategy'
+      const target = Array.isArray(value) ? 'http' : value?.target
+      if (typeof target !== 'string' || !Object.hasOwn(targets, target)) return { error: '请选择有效的测速地址。' }
+      const live = strategy && core?.alive && mode !== 'direct' && selected?.members?.length &&
+        target === selected.strategy.target ? core : null
+      if ((tunActive && !live) || action === 'tun') return { error: '请先关闭 TUN，避免测试请求被本机隧道再次转发。' }
+      const unified = value?.unified !== false
+      let entries, members = []
+      if (strategy) {
+        if (live) members = selected.members
+        const loaded = new Set(members.map(e=>e.node.key))
+        entries = tunActive ? [] : pool().filter(e=>!loaded.has(e.node.key))
+        if (!entries.length && !members.length) return {error:emptyPool}
+      } else {
+        const keys = Array.isArray(value) ? value : value?.keys
+        if (!Array.isArray(keys) || !keys.length || keys.length > 60) return { error: '请先选择测试节点。' }
+        entries = keys.map(activeEntry)
+        if (entries.some(entry => !entry || entry.members)) return { error: '节点信息已变更，请刷新订阅。' }
+      }
+      const keys = [...members,...entries].map(e=>e.node.key)
+      const job = testing = {keys, cancel:new AbortController(), url:targets[target], unified,
+        target:strategy ? target : undefined, live, members, group:selected}
+      send()
+      job.done = measure(job, entries)
+      const error = await job.done
+      return { state: state(), error }
+    }
+    if (action) return { error: '请等待当前内核操作完成。' }
+    action = kind
+    send()
+    let error
+    const autoStart = !core?.alive && (kind === 'enable' || (kind === 'tun' && value === true))
+    try {
+      operation = perform(kind, value)
+      error = await operation
+    }
+    catch (cause) {
+      const port = kind === 'port' ? value : preferredPort
+      error = proxy.pending ? recovery : cause.message === emptyPool ? emptyPool : port && ['EADDRINUSE','EACCES'].includes(cause.code)
+        ? '端口 ' + port + ' 已占用或不可用，请在代理设置中更换端口。' : errors[kind] || '操作失败。'
+    }
+    finally {
+      if (autoStart && error && core && !proxy.enabled && !tunActive) {
+        try { operation = stop(); await operation } catch { error = recovery }
+      }
+      operation = null; action = ''; send()
+    }
+    return { state: state(), error }
+  }
+  return {
+    command, state, syncSubscription, initializePort,
+    async reconcile(item) {
+      while (operation && !closing) await Promise.allSettled([operation])
+      if (!closing && (selected?.members || item?.id === selected?.subscriptionId)) await command('reconcile', item)
+    },
+    async shutdown() {
+      closing = true
+      await cancel()
+      await Promise.allSettled([operation, testing?.done])
+      try { await stop() }
+      catch { await core?.stop(); throw Error(recovery) }
+    }
+  }
+}
+module.exports = { createVpn }
