@@ -42,6 +42,8 @@ contextBridge.exposeInMainWorld('vpn', {
   status: () => ipcRenderer.invoke('vpn:command', 'status'),
   mode: mode => ipcRenderer.invoke('vpn:command', 'mode', mode),
   tun: enable => ipcRenderer.invoke('vpn:command', 'tun', enable),
+  tunInit: () => ipcRenderer.invoke('vpn:command', 'tun-init'),
+  tunClear: () => ipcRenderer.invoke('vpn:command', 'tun-clear'),
   disconnect: id => ipcRenderer.invoke('vpn:command', 'disconnect', id),
   start: () => ipcRenderer.invoke('vpn:command', 'start'),
   restart: () => ipcRenderer.invoke('vpn:command', 'restart'),

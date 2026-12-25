@@ -111,6 +111,66 @@ test('restart releases the previous PID, keeps the selected node and mode, and n
   await vpn.shutdown()
 })
 
+test('TUN authorization initializes once and clearing stops TUN and requires setup again', async () => {
+  let ready = false, installed = 0, removed = 0
+  const events = []
+  const tunHelper = {
+    get ready() { return ready },
+    async install() { installed++; ready = true },
+    async remove() { removed++; ready = false }
+  }
+  const vpn = createVpn({
+    proxy: { enabled:false, pending:false, async disable() {} },
+    lookup: key => ({ node:{ key }, subscriptionId:key }),
+    notify: () => {}, tunHelper,
+    launch: async (_, probe, crash, port, elevated) => {
+      events.push(elevated ? 'launch elevated' : 'launch')
+      return { alive:true, port:12345, async check() {}, async select() {},
+        async connections() { return {} }, async stop() { events.push('stop') } }
+    }
+  })
+  await vpn.command('select', 'A')
+  assert.equal(vpn.state().tunReady, false)
+  assert.match((await vpn.command('tun', true)).error, /未初始化/)
+  assert.equal(installed, 0)
+  const init = await vpn.command('tun-init')
+  assert.equal(init.error, undefined)
+  assert.equal(init.state.tunReady, true)
+  assert.equal(installed, 1)
+  await vpn.command('tun-init')
+  assert.equal(installed, 1)
+  const on = await vpn.command('tun', true)
+  assert.equal(on.error, undefined)
+  assert.equal(on.state.tun, true)
+  const cleared = await vpn.command('tun-clear')
+  assert.equal(cleared.error, undefined)
+  assert.equal(cleared.state.tun, false)
+  assert.equal(cleared.state.tunReady, false)
+  assert.equal(cleared.state.running, false)
+  assert.equal(removed, 1)
+  assert.deepEqual(events, ['launch elevated', 'stop'])
+  await vpn.command('tun-init')
+  assert.equal(installed, 2)
+  await vpn.shutdown()
+})
+
+test('TUN authorization failure and cancellation keep TUN uninitialized', async () => {
+  for (const code of ['ELEVATION_CANCELLED', 'TUN_SETUP_FAILED']) {
+    let ready = false
+    const tunHelper = {
+      get ready() { return ready },
+      async install() { throw Object.assign(Error('setup'), { code }) },
+      async remove() {}
+    }
+    const vpn = createVpn({ proxy:{ enabled:false, async disable() {} }, lookup:key => ({ node:{ key } }),
+      notify:() => {}, tunHelper, launch: async () => { throw Error('must not launch') } })
+    const result = await vpn.command('tun-init')
+    assert.equal(result.state.tunReady, false)
+    assert.match(result.error, code === 'ELEVATION_CANCELLED' ? /已取消管理员授权/ : /无法初始化/)
+    await vpn.shutdown()
+  }
+})
+
 test('TUN restart uses an elevated mock and cancels cleanly if authorization is denied',async()=>{
   const flags = []
   const vpn = createVpn({proxy:{async disable(){}},lookup:key=>({node:{key}}),notify:()=>{},
