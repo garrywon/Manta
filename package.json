@@ -11,6 +11,9 @@
   "description": "Manta · Windows 网卡配置与 Mihomo 代理管理",
   "main": "electron/main.cjs",
   "scripts": {
+    "build:service": "node scripts/build-service.cjs",
+    "prebuild": "node scripts/build-service.cjs",
+    "predev": "node scripts/build-service.cjs",
     "build": "vite build",
     "start": "npm run build && electron .",
     "dev": "electron . --dev",

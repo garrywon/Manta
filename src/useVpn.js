@@ -22,7 +22,8 @@ export function useVpn(emit) {
   const status = computed(() => state.value.picking ? tr('正在检测并选择可用节点…') : ({
     restart: tr('正在重启 Mihomo 内核…'),
     reconcile: tr('正在同步节点…'),
-    mode: tr('正在切换模式…'), tun: state.value.tun ? tr('正在释放虚拟网卡…') : tr('正在请求管理员授权并开启 TUN…'),
+    mode: tr('正在切换模式…'), tun: state.value.tun ? tr('正在释放虚拟网卡…') : tr('正在开启 TUN…'),
+    tunInit: tr('正在初始化 TUN 授权…'), tunClear: tr('正在清除 TUN 授权…'),
     start: tr('正在启动本机代理…'), stop: tr('正在关闭本机代理…'), select: tr('正在切换节点…'),
     port: tr('正在检查并保存端口…'),
     enable: tr('正在开启系统代理…'), disable: tr('正在恢复原代理…'), recover: tr('正在恢复备份…')
@@ -85,6 +86,8 @@ export function useVpn(emit) {
         port: state.value.running ? tr('端口已保存，下次启动代理时生效。') : tr('代理端口已保存。'),
         select: !state.value.running ? tr('已预选节点，开启代理后使用。') : state.value.mode === 'direct' ? tr('已选好节点，当前仍为直连。') : tr('已选择节点「') + (state.value.current.key==='auto' ? tr('自动选择') : state.value.current.name) + tr('」。'),
         tun: state.value.tun ? tr('TUN 已开启，请检查网络连接。') : tr('已关闭 TUN。'),
+        tunInit: tr('TUN 授权已初始化，之后开启和关闭无需再次授权。'),
+        tunClear: tr('TUN 授权已清除，下次开启需要重新初始化。'),
         mode: tr('已切换至') + ({rule:tr('规则'),global:tr('全局'),direct:tr('直连')})[value] + tr('模式。'),
         enable: !before && state.value.system && tr('已开启 Manta 系统代理。'),
         disable: tr('已恢复原系统代理设置。'), recover: !state.value.pending && tr('已处理代理备份。')

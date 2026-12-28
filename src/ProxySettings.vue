@@ -1,7 +1,7 @@
 <script setup>
 import { tr } from './i18n.js'
 import { computed, ref, watch } from 'vue'
-import { Cable, Cpu, Gauge, Network, LoaderCircle, RotateCw } from 'lucide-vue-next'
+import { Cable, Cpu, Gauge, Network, LoaderCircle, RotateCw, ShieldCheck } from 'lucide-vue-next'
 import ProxySwitch from './ProxySwitch.vue'
 import ProxyModes from './ProxyModes.vue'
 
@@ -24,7 +24,7 @@ function save() {
 }
 const methods = [
   ['system',tr('系统代理'),tr('使用 Windows 系统代理的应用将通过 Manta 连接')],
-  ['tun',tr('TUN 模式'),tr('开启时请求 Windows 管理员授权，接管路由和 DNS')],
+  ['tun',tr('TUN 模式'),tr('开启时接管路由和 DNS；首次使用需一次管理员授权')],
   ['local',tr('仅本机代理'),tr('仅监听本机端口，供手动配置代理的应用使用')]
 ]
 </script>
@@ -78,6 +78,19 @@ const methods = [
         <option :value="true">{{ tr('统一延迟') }}</option><option :value="false">{{ tr('首次延迟') }}</option>
       </select></label>
     </section>
+    <section v-if="typeof state.tunReady === 'boolean'">
+      <h3><ShieldCheck :size="17"/>{{ tr('TUN 授权') }}</h3>
+      <div class="row">
+        <span>{{ state.tunReady ? tr('已初始化') : tr('未初始化') }}
+          <small>{{ state.tunReady ? tr('开启、关闭和重启 TUN 不再弹窗或请求管理员授权。') : tr('首次开启 TUN 时需要一次 Windows 管理员授权。') }}</small>
+        </span>
+        <button class="refresh" :disabled="disabled" @click="emit('command', state.tunReady ? 'tunClear' : 'tunInit')">
+          <LoaderCircle v-if="action==='tunInit' || action==='tunClear'" class="spin" :size="14"/>
+          {{ action==='tunInit' ? tr('正在初始化…') : action==='tunClear' ? tr('正在清除…') : state.tunReady ? tr('清除授权') : tr('初始化授权') }}
+        </button>
+      </div>
+      <small>{{ state.tunReady ? tr('清除授权会停止 TUN 并卸载 Windows 服务，下次开启前需重新初始化。') : tr('初始化后会安装一个仅在需要时启动的 Windows 服务。') }}</small>
+    </section>
     <section>
       <h3><Cpu :size="17"/>{{ tr('Mihomo 内核') }}</h3>
       <div class="row">
@@ -89,7 +102,7 @@ const methods = [
         </button>
       </div>
       <small v-if="state.testing?.length">{{ tr('测速结束后可重启内核。') }}</small>
-      <small v-else-if="state.running">{{ tr('重启会短暂中断连接，并应用已保存的端口设置。') }}{{ state.tun ? tr('TUN 需要重新授权。') : '' }}</small>
+      <small v-else-if="state.running">{{ tr('重启会短暂中断连接，并应用已保存的端口设置。') }}{{ state.tun ? tr('TUN 会短暂中断。') : '' }}</small>
       <small v-else>{{ tr('开启代理后可重启内核。') }}</small>
     </section>
   </div>

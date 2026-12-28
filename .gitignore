@@ -17,6 +17,9 @@ node_modules/
 /core/mihomo.exe
 /core/*.zip
 
+# 原生 TUN 服务由 npm run build:service 生成
+/electron/native/
+
 # Manta 本地运行数据和代理备份
 proxy-core/
 delay-core/
@@ -27,6 +30,10 @@ last-nodes.json.tmp
 mixed-port.json
 mixed-port.json.tmp
 system-proxy.dpapi
+tun-helper.json
+tun-helper.json.tmp
+tun-request.json
+tun-request.json.tmp
 
 # 本地环境和签名凭据
 .env

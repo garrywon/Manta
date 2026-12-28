@@ -21,7 +21,7 @@ const errors = {
 
 const { matchNode } = require('./node-memory.cjs')
 
-function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription, memory, lightweight, launch = launchCore }) {
+function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription, memory, lightweight, tunHelper, launch = launchCore }) {
   const portFile = directory && path.join(directory, 'mixed-port.json')
   const validPort = value => Number.isInteger(value) && value >= 0 && value <= 65535
   let preferredPort = 0
@@ -67,7 +67,7 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
       startedAt, version:core?.version, selectionWarning, autoNode:selected?.members && core?.alive && mode !== 'direct' ? autoNode : undefined,
       candidateCount:selected?.members?.length,
       system: proxy.enabled, pending: proxy.pending,
-      mode, tun: tunActive, ruleCount: selected?.rules?.length || 0,
+      mode, tun: tunActive, tunReady: tunHelper ? !!tunHelper.ready : true, ruleCount: selected?.rules?.length || 0,
       current: selected && { key: selected.node.key, name: selected.node.name, protocol:selected.node.protocol, port:selected.node.port,
         source: selected.source, subscriptionId: selected.subscriptionId },
       testing: testing?.keys || [], strategyTest:testing?.target
@@ -180,7 +180,7 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
       syncSubscription()
       try { await proxy.disable() } catch { /* The recovery file is checked below. */ }
       send(proxy.pending ? recovery : '代理意外停止，请检查系统代理后重新连接。')
-    }, port ?? preferredPort, elevated)
+    }, port ?? preferredPort, elevated, tunHelper)
     try {
       if (closing) throw Error('Stopped')
       if (selected || mode === 'direct') await core.select(selected || null, mode, elevated)
@@ -235,7 +235,8 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
     } catch (error) {
       if (core && !proxy.enabled) await stop(true)
       if (error.code === 'ELEVATION_CANCELLED') return '已取消管理员授权，TUN 已停止。'
-      if (error.code === 'ELEVATION_TIMEOUT') return '管理员授权超时，TUN 已停止。'
+      if (error.code === 'TUN_NOT_INITIALIZED') return 'TUN 授权未初始化或已失效，TUN 已停止。'
+      if (error.code === 'ELEVATION_TIMEOUT' || error.code === 'TUN_HELPER_TIMEOUT') return '等待 TUN 助手启动超时，TUN 已停止。'
       throw error
     }
   }
@@ -265,6 +266,7 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
         if (typeof key !== 'boolean' || key === tunActive) break
         if (key && (proxy.enabled || proxy.pending)) return '请先关闭 Manta 系统代理或处理代理备份。'
         if (key && testing) return '请等待延迟测试结束。'
+        if (key && tunHelper && !tunHelper.ready) return 'TUN 授权未初始化，请先完成初始化。'
         if (!key) { await stop(); break }
         const error = await selectForStartup()
         if (error) return error
@@ -278,9 +280,32 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
             catch { return 'TUN 未开启，原本机代理端口恢复失败，请检查端口占用。' }
           }
           if (error.code === 'ELEVATION_CANCELLED') return '已取消管理员授权，TUN 未开启。'
-          if (error.code === 'ELEVATION_TIMEOUT') return '等待管理员授权超时，TUN 未开启。'
-          if (error.code === 'ELEVATION_FAILED') return '无法启动 TUN 管理员进程，请检查 Windows 授权和内核文件。'
+          if (error.code === 'TUN_NOT_INITIALIZED') return 'TUN 授权未初始化或已失效，请重新初始化。'
+          if (error.code === 'ELEVATION_TIMEOUT' || error.code === 'TUN_HELPER_TIMEOUT') return '等待 TUN 助手启动超时，TUN 未开启。'
+          if (error.code === 'ELEVATION_FAILED') return '无法启动 TUN 助手，请检查 TUN 授权、Windows 服务和内核文件。'
           throw error
+        }
+        break
+      }
+      case 'tun-init': {
+        if (tunHelper?.ready) break
+        if (!tunHelper) return '当前环境不支持初始化 TUN 授权。'
+        try { await tunHelper.install() }
+        catch (error) {
+          if (error.code === 'ELEVATION_CANCELLED') return '已取消管理员授权，TUN 未初始化。'
+          if (error.code === 'ELEVATION_TIMEOUT' || error.code === 'TUN_SETUP_TIMEOUT') return '初始化 TUN 授权超时，请重试。'
+          return '无法初始化 TUN 授权，请检查 Windows 服务权限和内核文件。'
+        }
+        break
+      }
+      case 'tun-clear': {
+        if (!tunHelper) return '当前环境不支持清除 TUN 授权。'
+        if (tunActive) { const code = await stop(); if (code === 3) return changed }
+        try { await tunHelper.remove() }
+        catch (error) {
+          if (error.code === 'ELEVATION_CANCELLED') return '已取消管理员授权，TUN 授权未清除。'
+          if (error.code === 'ELEVATION_TIMEOUT' || error.code === 'TUN_SETUP_TIMEOUT') return '清除 TUN 授权超时，请重试。'
+          return '无法清除 TUN 授权，请检查 Windows 服务。'
         }
         break
       }

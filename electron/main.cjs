@@ -3,6 +3,7 @@ const { app, shell: desktopShell, BrowserWindow, ipcMain, session, dialog, nativ
 const { createSubscriptions, download, SubscriptionError } = require('./subscriptions.cjs')
 const { usable } = require('./strategy.mjs')
 const { createVpn } = require('./vpn.cjs')
+const { createTunHelper } = require('./tun-guard.cjs')
 const { diagnose } = require('./diagnostics.cjs')
 const os = require('node:os')
 const { windowsProxy } = require('./system-proxy.cjs')
@@ -143,9 +144,11 @@ async function runSubscription(action,input) {
   return result
 }
 
+const tunHelper = createTunHelper({ directory: app.getPath('userData') })
 const vpn = createVpn({
   lightweight: () => lightweight && (!window?.isVisible() || window.isMinimized()),
   directory: app.getPath('userData'),
+  tunHelper,
   lookup: subscriptions.lookup,
   pool: subscriptions.pool,
   memory: subscriptions.memory,
@@ -176,33 +179,63 @@ ipcMain.handle('vpn:diagnose', (event, kind, host) => {
   if (!trusted(event) || !window.isVisible()) return {error:'窗口已隐藏。'}
   return diagnose(vpn.state(), kind, host)
 })
+async function confirmAction(state, options, event) {
+  confirmingProxy = true
+  try {
+    const result = window.isVisible() && !window.isMinimized()
+      ? await dialog.showMessageBox(window, { type: 'question', title: productName, defaultId: 0, cancelId: 0, ...options })
+      : await dialog.showMessageBox({ type: 'question', title: productName, defaultId: 0, cancelId: 0, ...options })
+    const current = vpn.state()
+    return result.response && !(event && !trusted(event)) &&
+      current.current?.key === state.current?.key && current.port === state.port &&
+      current.mode === state.mode && current.tun === state.tun
+  } finally { confirmingProxy = false }
+}
+
 async function runVpn(action, value, event) {
   if (event && !trusted(event)) throw new Error('来源无效')
-  if (!['status','select','start','stop','restart','enable','disable','recover','delay','cancel','disconnect','mode','tun','port'].includes(action)) {
+  if (!['status','select','start','stop','restart','enable','disable','recover','delay','cancel','disconnect','mode','tun','port','tun-init','tun-clear'].includes(action)) {
     throw new Error('未知操作')
   }
-  const restartingTun = action === 'restart' && vpn.state().tun
-  const tun = restartingTun || (action === 'tun' && value === true)
+  const state = vpn.state()
+  const enableTun = action === 'tun' && value === true
+  const restartTun = action === 'restart' && state.tun
   if (action === 'restart' && (confirmingProxy || (event && !window.isVisible()))) return {state:vpn.state(),cancelled:true}
   if (action === 'enable' && (confirmingProxy || (event && !window.isVisible()))) return {state:vpn.state(),cancelled:true}
-  if (action === 'recover' || tun) {
-    const state = vpn.state()
+  if (action === 'recover') {
     if (confirmingProxy || (event && !window.isVisible())) return { state, cancelled:true }
-    confirmingProxy = true
-    try {
-      const options = {
-        type: 'question', title: productName, defaultId: 0, cancelId: 0,
-        buttons: [tr('取消'), restartingTun ? tr('重启内核') : tun ? tr('开启 TUN') : tr('恢复备份')],
-        message: restartingTun ? tr('重启内核会断开当前 TUN 连接并重新请求管理员授权，是否继续？') : tun ? tr('允许 Manta 创建 TUN 虚拟网卡并接管路由？') : tr('尝试恢复之前的系统代理？'),
-        detail: tun
-          ? tr('确认后将请求 Windows 管理员授权，仅为 TUN 启动独立内核。将调整系统路由并接管 DNS（223.5.5.5、119.29.29.29），可能中断当前网络、代理或其他 VPN。请先关闭其他 TUN。关闭 TUN 或退出 Manta 时将释放虚拟网卡。')
-          : tr('仅在系统代理仍指向 Manta 的原端口时恢复。其他程序设置的代理会保留。')
-      }
-      const result = window.isVisible() && !window.isMinimized()
-        ? await dialog.showMessageBox(window, options) : await dialog.showMessageBox(options)
-      if (!result.response || (event && !trusted(event)) || vpn.state().current?.key !== state.current?.key ||
-          vpn.state().port !== state.port || vpn.state().mode !== state.mode || vpn.state().tun !== state.tun) return { state: vpn.state(), cancelled:true }
-    } finally { confirmingProxy = false }
+    const ok = await confirmAction(state, {
+      buttons: [tr('取消'), tr('恢复备份')],
+      message: tr('尝试恢复之前的系统代理？'),
+      detail: tr('仅在系统代理仍指向 Manta 的原端口时恢复。其他程序设置的代理会保留。')
+    }, event)
+    if (!ok) return { state: vpn.state(), cancelled:true }
+    return vpn.command(action, value)
+  }
+  if (action === 'tun-init' || enableTun || restartTun) {
+    if (!vpn.state().tunReady) {
+      if (confirmingProxy || (event && !window.isVisible())) return { state: vpn.state(), cancelled:true }
+      const ok = await confirmAction(vpn.state(), {
+        buttons: [tr('取消'), action === 'tun-init' ? tr('初始化授权') : enableTun ? tr('初始化并开启') : tr('初始化并重启')],
+        message: tr('初始化 TUN 授权？'),
+        detail: tr('需要一次 Windows 管理员授权来安装 Manta 专用的 TUN 服务。服务仅在需要时启动，平时不会在后台运行。之后开启、关闭或重启 TUN 都不再弹窗或请求授权。TUN 会创建虚拟网卡并调整路由、接管 DNS（223.5.5.5、119.29.29.29），可能中断当前网络、代理或其他 VPN；请先关闭其他 TUN。')
+      }, event)
+      if (!ok) return { state: vpn.state(), cancelled:true }
+      const initialized = await vpn.command('tun-init')
+      if (initialized.error) return initialized
+      if (!vpn.state().tunReady) return { state: vpn.state(), error: tr('无法初始化 TUN 授权，请检查 Windows 服务。') }
+    }
+    return vpn.command(action, value)
+  }
+  if (action === 'tun-clear') {
+    if (confirmingProxy || (event && !window.isVisible())) return { state, cancelled:true }
+    const ok = await confirmAction(state, {
+      buttons: [tr('取消'), tr('清除授权')],
+      message: tr('清除 TUN 授权？'),
+      detail: tr('将停止 TUN（如果正在运行）并卸载 Manta 的 TUN 服务，同时请求一次 Windows 管理员授权。清除后，下次开启 TUN 需要重新初始化。')
+    }, event)
+    if (!ok) return { state: vpn.state(), cancelled:true }
+    return vpn.command(action, value)
   }
   return vpn.command(action, value)
 }
@@ -437,6 +470,9 @@ else {
     session.defaultSession.setPermissionRequestHandler((_wc, _perm, reply) => reply(false))
     if (development) await startDevServer()
     await vpn.initializePort()
+    await tunHelper.refresh()
+    // Warm the elevated helper in the background so the next TUN toggle is fast.
+    if (tunHelper.ready) tunHelper.warm().catch(() => {})
     await createWindow()
     createTray()
   }).catch(error => {
@@ -453,6 +489,7 @@ app.on('before-quit', event => {
   shutdownStarted = true
   updates.stop()
   vpn.shutdown().catch(error => dialog.showErrorBox(tr('请检查 Windows 代理'), error.message))
+    .then(() => tunHelper.stopService().catch(() => {}))
     .finally(() => {
       quitting = true
       app.quit()

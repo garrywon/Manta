@@ -1,4 +1,3 @@
-const { launchGuarded } = require('./tun-guard.cjs')
 const { spawn } = require('node:child_process')
 const { createServer, createConnection } = require('node:net')
 const http = require('node:http')
@@ -12,10 +11,15 @@ const expected = '91252a65f22b21fe9185872f38b58e793c994bd2a3749df2327612c827eef2
 const host = '127.0.0.1'
 const { routing, targets } = require('./routing.cjs')
 
+let verifiedStamp = ''
 async function verifyCore() {
+  const info = await fs.promises.stat(binary)
+  const stamp = info.size + ':' + info.mtimeMs
+  if (verifiedStamp === stamp) return
   const hash = createHash('sha256')
   for await (const part of fs.createReadStream(binary)) hash.update(part)
   if (hash.digest('hex') !== expected) throw Error('Invalid core')
+  verifiedStamp = stamp
 }
 
 async function ports(count, preferred = 0) {
@@ -62,7 +66,7 @@ function checkListener(port) {
 
 // Bootstrap an empty listener. Node credentials only travel over the authenticated
 // loopback API, never through process arguments, files or environment variables.
-async function launchCore(directory, probe = false, onCrash = () => {}, preferred = 0, elevated = false) {
+async function launchCore(directory, probe = false, onCrash = () => {}, preferred = 0, elevated = false, tunHelper = null) {
   await verifyCore()
   const home = path.join(directory, probe ? 'delay-core' : 'proxy-core')
   await fs.promises.mkdir(home, { recursive: true })
@@ -71,7 +75,7 @@ async function launchCore(directory, probe = false, onCrash = () => {}, preferre
       await fs.promises.copyFile(path.join(path.dirname(binary), name), path.join(home, name))
     }
   }
-  if (elevated && !probe) return startListener(home, false, onCrash, preferred, true)
+  if (elevated && !probe) return startListener(home, false, onCrash, preferred, true, tunHelper)
   try {
     return await startListener(home, probe, onCrash, preferred)
   } catch (error) {
@@ -82,9 +86,10 @@ async function launchCore(directory, probe = false, onCrash = () => {}, preferre
   }
 }
 
-async function startListener(home, probe, onCrash, preferred, elevated = false) {
+async function startListener(home, probe, onCrash, preferred, elevated = false, tunHelper = null) {
   const [control, port = 0] = probe ? await ports(1) : (await ports(2, preferred)).reverse()
-  const guarded = elevated ? await launchGuarded(home, control, port) : null
+  if (elevated && !tunHelper) throw Object.assign(Error('TUN helper unavailable'), { code: 'TUN_NOT_INITIALIZED' })
+  const guarded = elevated ? await tunHelper.launch(home, control, port) : null
   const secret = guarded?.secret || randomBytes(32).toString('hex')
   const api = controller(control, secret)
   const config = (nodes, mode = 'global', tun = false, unified = true) => JSON.stringify({
@@ -123,7 +128,6 @@ async function startListener(home, probe, onCrash, preferred, elevated = false) 
   }
   try {
     let lastFailure
-    await sleep(150)
     const deadline = Date.now() + 10000
     while (!closed && Date.now() < deadline) {
       try {
@@ -135,7 +139,7 @@ async function startListener(home, probe, onCrash, preferred, elevated = false) 
           break
         }
       } catch (error) { lastFailure = error.code || error.name }
-      await sleep(75)
+      if (!closed) await sleep(25)
     }
     if (!ready) throw Error('Core startup failed: ' + (child.exitCode ?? lastFailure ?? 'timeout'))
   } catch (error) { await stop(); throw error }
