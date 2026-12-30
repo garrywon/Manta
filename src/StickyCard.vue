@@ -4,7 +4,7 @@ defineProps({ pinned:Boolean })
 
 <template>
   <section class="sticky-card" :class="{pinned}">
-    <div class="card-skin" aria-hidden="true"></div>
+    <div class="card-skin" :class="{'cursor-glow':pinned}" aria-hidden="true"></div>
     <slot/>
   </section>
 </template>
@@ -23,8 +23,8 @@ defineProps({ pinned:Boolean })
   transition:height .32s var(--ease),background-color .28s,box-shadow .3s,backdrop-filter .28s;
 }
 .pinned .card-skin {
-  height:62px; background:light-dark(#ffffffba,#272727ab);
-  backdrop-filter:blur(20px) saturate(135%);
-  box-shadow:0 6px 20px #0001,0 2px 4px #00000009;
+  height:62px; background:var(--glass-sheen),var(--glass-color); border-color:transparent;
+  backdrop-filter:var(--glass-filter);
+  box-shadow:var(--glass-shadow);
 }
 </style>

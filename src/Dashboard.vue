@@ -4,17 +4,18 @@ import { computed, onMounted, ref } from 'vue'
 import { Activity, ArrowDown, ArrowUp, ChevronRight, Cpu, Gauge, HardDriveDownload,
   HardDriveUpload, Link2, Monitor, RefreshCw, Rss, Waypoints } from 'lucide-vue-next'
 import { formatBytes } from './format.mjs'
-import { identify, displayNodeName } from './regions.mjs'
+import { identify, displayNodeName, nodeLabel } from './regions.mjs'
 import { flag } from './flags.js'
 import { Globe2 } from 'lucide-vue-next'
 import LatencyTag from './LatencyTag.vue'
 import Diagnostics from './Diagnostics.vue'
+import { cards } from './appearance.js'
+import TrafficDots from './TrafficDots.vue'
 
 const props = defineProps({state:Object, stats:Object, plan:Object, route:Object, busy:Boolean, testing:Boolean, delays:Object, systemPorts:String})
 const emit = defineEmits(['select','navigate','refresh','measure'])
 const info = ref({})
-const minutes = ref(10)
-const hover = ref(null)
+const minutes = ref(1)
 const automatic = computed(()=>props.plan?.id==='auto')
 const options = computed(()=>(props.plan?.nodes || []).filter(n=>n.key))
 const placeholder = computed(() => props.state.picking ? tr('正在检测可用节点…') :
@@ -29,7 +30,7 @@ const elapsed = computed(()=>{
   return [Math.floor(seconds/3600),Math.floor(seconds/60)%60,seconds%60].map(n=>String(n).padStart(2,'0')).join(':')
 })
 const metrics = computed(()=>{
-  const t = props.stats?.unavailable ? null : props.stats
+  const t = props.stats?.unavailable || props.stats?.paused ? null : props.stats
   return [
     [ArrowUp,tr('上传速度'), t ? formatBytes(t.up)+'/s' : '—','send'],
     [ArrowDown,tr('下载速度'), t ? formatBytes(t.down)+'/s' : '—','receive'],
@@ -39,17 +40,6 @@ const metrics = computed(()=>{
     [Cpu,tr('内核内存'), t?.memory ? formatBytes(t.memory) : '—','']
   ]
 })
-const history = computed(()=>props.stats?.history?.filter(p=>props.stats.time-p.time <= minutes.value*60000) || [])
-const peak = computed(()=>Math.max(0,...history.value.flatMap(p=>[p.up,p.down])))
-const x = p => 600 - (props.stats.time-p.time)/(100*minutes.value)
-const series = computed(()=>['up','down'].map(key=>({key, line:history.value.map(p=>
-  x(p).toFixed(1) + ',' + (98-94*p[key]/(peak.value || 1)).toFixed(1)).join(' ')})))
-function inspect(event) {
-  const rect = event.currentTarget.getBoundingClientRect()
-  const pos = (event.clientX-rect.left)/rect.width * 600
-  const nearest = history.value.reduce((best,p)=>!best || Math.abs(pos-x(best))>Math.abs(pos-x(p)) ? p : best,null)
-  hover.value = nearest && Math.abs(pos-x(nearest))<12 ? nearest : null
-}
 function date(time) {
   return time ? new Date(time).toLocaleDateString(language.value) : tr('未提供')
 }
@@ -60,22 +50,21 @@ function select(event) {
 }
 const delay = computed(()=>props.delays[props.route?.key])
 onMounted(async ()=>{
+  if (!cards.value.system) return
   try { info.value = await window.vpn?.info?.() || {} } catch { /* Optional system metadata */ }
 })
 </script>
 
 <template>
-  <div class="dash-grid">
-    <section>
+  <div v-if="Object.values(cards).some(Boolean)" class="dash-grid">
+    <section v-if="cards.subscription" :class="{wide:!cards.node, 'auto-subscription':automatic}">
       <div class="cap"><Rss/><h3>{{ tr('当前订阅','Subscription') }}</h3>
         <button v-if="plan && !automatic && plan.type !== 'local'" class="icon-btn" :title="tr('更新订阅')" :aria-label="tr('更新当前订阅')" :disabled="busy" @click="emit('refresh',plan.id)"><RefreshCw :size="14" :class="{spin:busy && !state.action}"/></button>
       </div>
-      <template v-if="automatic">
+      <div v-if="automatic" class="auto-summary">
         <button class="plan-link" @click="emit('navigate','subscriptions')"><b>{{ tr('自动选择 ·') }} {{ plan.label }}</b><ChevronRight :size="14"/></button>
-        <div class="line"><span>{{ plan.count }} {{ tr('个候选 / 共') }} {{ plan.nodes.length }} {{ tr('个节点') }}</span><span>{{ tr('阈值') }} {{ plan.tolerance }} ms</span></div>
-        <div class="line"><span>{{ tr('每') }} {{ plan.interval }} {{ tr('秒检测') }}</span><span>{{ state.current?.key!=='auto' ? tr('手动选择') : !state.running || state.mode==='direct' ? tr('检测暂停') :
-          state.autoNode?.checkedAt ? tr('检测于 ')+new Date(state.autoNode.checkedAt).toLocaleTimeString(language) : tr('正在检测…') }}</span></div>
-      </template>
+        <span>{{ plan.count }} {{ tr('个候选节点','candidate nodes') }}</span>
+      </div>
       <template v-else-if="plan">
         <button class="plan-link" @click="emit('navigate','subscriptions')"><b>{{ plan.name }}</b><ChevronRight :size="14"/></button>
         <div class="line"><span>{{ tr('已用') }} {{ formatBytes(usage.used) }}</span><span>{{ tr('共') }} {{ formatBytes(usage.total) }}</span></div>
@@ -84,37 +73,40 @@ onMounted(async ()=>{
       </template>
       <button v-else class="refresh" @click="emit('navigate','subscriptions')">{{ tr('导入订阅') }}<ChevronRight :size="14"/></button>
     </section>
-    <section>
+    <section v-if="cards.node" class="node-overview" :class="{wide:!cards.subscription}">
       <div class="cap"><Waypoints/><h3>{{ tr('当前节点') }}</h3>
         <button class="icon-btn" :aria-label="tr('打开代理节点')" @click="emit('navigate','nodes')"><ChevronRight :size="16"/></button>
       </div>
-      <div v-if="automatic" class="auto-route" aria-live="polite">
+      <div v-if="automatic" class="auto-summary" aria-live="polite">
         <template v-if="route">
-          <img v-if="icon(route.name)" :src="icon(route.name)" alt=""/><Globe2 v-else :size="17"/>
-          <strong :title="route.name">{{ displayNodeName(route.name) }}</strong>
-          <LatencyTag :ms="delay"/>
+          <div class="auto-route">
+            <img v-if="icon(route.name)" :src="icon(route.name)" alt=""/><Globe2 v-else :size="17"/>
+            <strong :title="nodeLabel(route.name)">{{ displayNodeName(route.name) }}</strong>
+            <LatencyTag :ms="delay"/>
+          </div>
+          <span v-if="state.autoNode?.alive===false">{{ tr('线路重试中') }}</span>
         </template>
         <span v-else>{{ waiting }}</span>
       </div>
-      <div v-else class="node-picker">
-        <select :aria-label="tr('快速选择节点')" :value="route?.key || ''" :disabled="busy || !options.length" @change="select">
-          <option hidden disabled value="">{{ placeholder }}</option>
-          <option v-if="route && !options.some(n=>n.key===route.key)" hidden disabled :value="route.key">{{ displayNodeName(route.name) }}</option>
-          <option v-for="n in options" :key="n.key" :value="n.key" :title="n.name">
-            <img v-if="icon(n.name)" :src="icon(n.name)" alt=""/><Globe2 v-else :size="16"/>
-            <span class="option-name">{{ displayNodeName(n.name) }}</span>
-            <LatencyTag :ms="delays[n.key]"/>
-          </option>
-        </select>
-        <div class="picker-face" aria-hidden="true">
-          <img v-if="route && icon(route.name)" :src="icon(route.name)" alt=""/><Globe2 v-else :size="16"/>
-          <span>{{ route ? displayNodeName(route.name) : placeholder }}</span>
+      <div v-else class="manual-route">
+        <div class="node-picker">
+          <select :aria-label="tr('快速选择节点')" :value="route?.key || ''" :title="route ? nodeLabel(route.name) : placeholder" :disabled="busy || !options.length" @change="select">
+            <div class="picker-scroll">
+              <option hidden disabled value="">{{ placeholder }}</option>
+              <option v-if="route && !options.some(n=>n.key===route.key)" hidden disabled :value="route.key">{{ displayNodeName(route.name) }}</option>
+              <option v-for="n in options" :key="n.key" :value="n.key" :title="nodeLabel(n.name)">
+                <img v-if="icon(n.name)" :src="icon(n.name)" alt=""/><Globe2 v-else :size="16"/>
+                <span class="option-name">{{ displayNodeName(n.name) }}</span>
+                <LatencyTag :ms="delays[n.key]"/>
+              </option>
+            </div>
+          </select>
+          <div class="picker-face" aria-hidden="true">
+            <img v-if="route && icon(route.name)" :src="icon(route.name)" alt=""/><Globe2 v-else :size="16"/>
+            <span>{{ route ? displayNodeName(route.name) : placeholder }}</span>
+          </div>
         </div>
-      </div>
-      <div v-if="route || !automatic" class="line">
-        <span>{{ route?.protocol || tr('未选择') }}<template v-if="route?.port"> {{ tr('· 节点端口') }} <span class="copyable">{{ route.port }}</span></template></span>
-        <span v-if="automatic && state.autoNode?.alive===false">{{ tr('线路重试中') }}</span>
-        <button v-if="!automatic" :disabled="!route || busy || testing || state.tun || !!state.selectionWarning"
+        <button :disabled="!route || busy || testing || !!state.selectionWarning"
           :aria-label="tr('测试当前节点延迟')" :title="tr('测试延迟')" @click="emit('measure',route.key)">
           <Gauge :size="15"/>
           <LatencyTag v-if="delay!==undefined" :ms="delay"/>
@@ -122,43 +114,32 @@ onMounted(async ()=>{
         </button>
       </div>
     </section>
-    <section class="chart-card">
+    <section v-if="cards.traffic" class="chart-card">
       <div class="cap"><Activity/><h3>{{ tr('流量统计') }}</h3>
         <div class="toggle">
-          <button v-for="m in [1,5,10]" :key="m" :aria-pressed="minutes===m" @click="minutes=m;hover=null">{{ m }} {{ tr('分钟') }}</button>
+          <button v-for="m in [1,5,10]" :key="m" :aria-pressed="minutes===m" @click="minutes=m">{{ m }} {{ tr('分钟') }}</button>
         </div>
+        <button class="icon-btn" :title="tr('查看活动连接')" :aria-label="tr('查看活动连接')" @click="emit('navigate','traffic')"><ChevronRight :size="17"/></button>
       </div>
-      <div class="plot" @pointermove="inspect" @pointerleave="hover=null">
-        <span class="peak">{{ peak ? formatBytes(peak)+'/s' : '0 B/s' }}</span>
-        <svg viewBox="0 0 600 100" preserveAspectRatio="none" role="img" :aria-label="tr('上传与下载速率趋势')">
-          <path d="M0 4H600 M0 35H600 M0 66H600 M0 98H600" fill="none" stroke="var(--line)" stroke-dasharray="3 4"/>
-          <g v-for="s in series" :key="s.key" :class="s.key==='up'?'send':'receive'">
-            <polygon v-if="history.length" :points="x(history[0])+',98 '+s.line+' 600,98'" fill="currentColor" opacity=".065"/>
-            <polyline :points="s.line" stroke="currentColor" fill="none" vector-effect="non-scaling-stroke"/>
-          </g>
-        </svg>
-        <span v-if="!stats || stats.unavailable" class="blank">{{ !state.running ? tr('开启代理后显示流量曲线') : tr('正在读取…') }}</span>
-        <div v-if="hover" class="tip frost" :style="{left:Math.min(82,Math.max(18,x(hover)/6))+'%'}">
-          {{ new Date(hover.time).toLocaleTimeString(language) }}<br>↑ {{ formatBytes(hover.up) }}/s　↓ {{ formatBytes(hover.down) }}/s
-        </div>
+      <div class="plot">
+        <TrafficDots :stats="stats" :minutes="minutes" :aria-label="tr('上传与下载速率趋势')" />
+        <span v-if="state.running && (!stats || stats.unavailable)" class="blank">{{ tr('正在读取…') }}</span>
       </div>
-      <div class="line axis"><span>{{ minutes }} {{ tr('分钟前') }}</span><span>{{ tr('现在') }}</span></div>
       <div class="summary-grid">
         <div v-for="[icon,label,value,tone] in metrics" :key="label">
           <component :is="icon" :size="15" :class="tone"/><small>{{ label }}</small><b>{{ value }}</b>
         </div>
       </div>
-      <button class="more" @click="emit('navigate','traffic')">{{ tr('查看活动连接') }}<ChevronRight :size="14"/></button>
     </section>
-    <Diagnostics :state="state"/>
-    <section><div class="cap"><Cpu/><h3>{{ tr('内核信息') }}</h3></div>
+    <Diagnostics v-if="cards.sites || cards.ip" :state="state"/>
+    <section v-if="cards.core" :class="{wide:!cards.system}"><div class="cap"><Cpu/><h3>{{ tr('内核信息') }}</h3></div>
       <div class="line"><span>{{ tr('内核版本') }}</span>Mihomo {{ state.version || tr('· 未运行') }}</div>
       <div class="line"><span>{{ tr('HTTP / SOCKS 混合端口') }}</span><span :class="{copyable:state.running}">{{ state.running ? state.port : tr('未监听') }}</span></div>
       <div class="line"><span>{{ tr('系统代理端口') }}</span><span :class="{copyable:/\d/.test(systemPorts)}">{{ systemPorts }}</span></div>
       <div class="line"><span>{{ tr('运行时长') }}</span>{{ elapsed }}</div>
       <div class="line"><span>{{ tr('订阅规则') }}</span>{{ state.ruleCount || 0 }} {{ tr('条') }}</div>
     </section>
-    <section><div class="cap"><Monitor/><h3>{{ tr('系统信息') }}</h3></div>
+    <section v-if="cards.system" :class="{wide:!cards.core}"><div class="cap"><Monitor/><h3>{{ tr('系统信息') }}</h3></div>
       <div class="line"><span>{{ tr('操作系统') }}</span>{{ info.os || '—' }} {{ info.arch }}</div>
       <div class="line"><span>{{ tr('运行环境') }}</span>{{ info.packaged ? tr('桌面版') : tr('开发版') }} · Electron {{ info.electron }}</div>
       <div class="line"><span>{{ tr('开机自启') }}</span>{{ info.login == null ? '—' : info.login ? tr('已开启') : tr('未开启') }}</div>
@@ -182,36 +163,45 @@ onMounted(async ()=>{
 progress { display:block; appearance:none; height:5px; width:100%; margin:6px 0; border:none }
 progress::-webkit-progress-bar { background:var(--soft);border-radius:5px }
 progress::-webkit-progress-value { background:var(--ink);border-radius:5px }
-.node-picker,.auto-route { position:relative; margin:16px 0 12px; font-size:14px }
+.dash-grid :deep(.wide) { grid-column:1/-1 }
+.auto-subscription,.node-overview { display:flex; flex-direction:column }
+.auto-summary,.manual-route { flex:1; min-height:75px; display:flex; align-items:center; justify-content:center; gap:7px; text-align:center }
+.auto-summary { flex-direction:column }
+.auto-summary > span { color:var(--muted); font-size:12px }
+.auto-summary > span:only-child { font-size:13px }
+.node-picker { position:relative; min-width:0; font-size:14px }
 .auto-route,.picker-face,.node-picker option:not([hidden]) { display:flex; align-items:center; gap:9px }
-.auto-route { min-height:39px; font-size:15px }
-.auto-route strong,.option-name,.picker-face span { flex:1; min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
-.auto-route > span:only-child { font-size:13px; color:var(--muted) }
+.auto-route { max-width:100%; font-size:15px }
+.auto-route > svg { flex:none }
+.option-name,.picker-face span { flex:1 }
+.auto-route strong,.option-name,.picker-face span { min-width:0; overflow:hidden; text-overflow:ellipsis; white-space:nowrap }
 .node-picker img,.auto-route img { width:20px; height:15px; border-radius:3px; flex:none }
-.picker-face { position:absolute; inset:0 32px 0 11px; pointer-events:none; color:var(--secondary) }
-.node-picker select { width:100%; height:39px; color:transparent }
+.picker-face { position:relative; height:39px; padding:0 32px 0 11px; pointer-events:none; color:var(--secondary) }
+.node-picker select { position:absolute; inset:0; width:100%; min-width:0; height:100%; color:transparent }
+.node-picker select::picker(select) { min-width:min(300px,90vw) }
 .node-picker select:disabled + .picker-face { opacity:.6 }
 .node-picker option::checkmark { margin-left:0 }
 .node-picker option[hidden] { display:none }
-.line button { color:var(--green); padding:3px 6px }
-.line button:disabled { color:var(--muted) }
-.chart-card { grid-column:1/-1 }
+.manual-route button { flex:none; white-space:nowrap; color:var(--green); padding:3px 6px }
+.manual-route button:disabled { color:var(--muted) }
+.chart-card { grid-column:1/-1; container-type:inline-size }
 .toggle button { height:25px; padding:0 11px; font-size:12px }
-.plot { height:124px; position:relative; margin-top:19px; padding-top:20px }
-.plot svg { width:100%; height:100%; display:block }
-.blank,.tip,.peak { position:absolute; font-size:12px }
-.peak,.axis,.blank { color:var(--muted);font-size:11px }
-.peak { left:0; top:0 }
-.blank,.tip { top:50%;left:50%;transform:translate(-50%,-50%) }
-.tip { border-radius:10px; pointer-events:none; padding:6px 10px; text-align:center; white-space:nowrap }
-.summary-grid { display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:12px 18px; margin-top:14px }
-.summary-grid div { display:grid; align-items:center; grid-template-columns:18px 1fr; gap:4px; border-top:1px solid var(--line); padding-top:12px }
-.summary-grid small { font-size:12px; color:var(--muted) }
-.summary-grid b { font-size:17px; font-weight:550; grid-column:2 }
-.send { color:light-dark(#ac6300,#ffb147) }
-.receive { color:light-dark(#1472ca,#57b4ff) }
+.plot { height:158px; position:relative; margin:18px 0 }
+.blank { color:var(--muted);font-size:11px; position:absolute; top:50%; left:50%; transform:translate(-50%,-50%); pointer-events:none;
+  padding:4px 9px; border-radius:8px; background:var(--surface); white-space:nowrap }
+.summary-grid { display:grid; grid-template-columns:repeat(6,minmax(0,1fr)); border-top:1px solid var(--line); padding-top:14px }
+.summary-grid div { display:grid; grid-template-columns:auto auto; align-items:center; place-content:start center; gap:5px; padding-inline:3px; text-align:center }
+.summary-grid div + div { border-left:1px solid var(--line) }
+.summary-grid small { color:var(--muted); font-size:clamp(10px,1.55cqw,12px); overflow-wrap:anywhere }
+.summary-grid b { font-size:clamp(11px,1.95cqw,16px); font-weight:550; grid-column:1/-1; overflow-wrap:anywhere }
+@container (max-width:660px) {
+  .summary-grid svg { display:none }
+  .summary-grid div { grid-template-columns:1fr; text-align:center; padding-inline:3px }
+  .summary-grid small { display:grid; align-content:center; min-height:3em }
+}
+.send { color:var(--traffic-up) }
+.receive { color:var(--traffic-down) }
 .active { color:var(--green) }
-.more { margin:15px 0 0 auto; display:flex; font-size:12px; color:var(--muted) }
 @media(max-width:1000px) {
  .dash-grid {gap:10px}
  .dash-grid :deep(section) {padding:13px}

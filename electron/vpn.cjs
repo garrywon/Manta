@@ -3,6 +3,7 @@ const fs = require('node:fs')
 const path = require('node:path')
 const { monitor } = require('./traffic.cjs')
 const { modes, targets } = require('./routing.cjs')
+const { defaults, validExclusions } = require('./strategy.mjs')
 
 const changed = '系统代理已被其他程序更改，已保留外部设置。'
 const recovery = '未能确认原系统代理已恢复，请尝试恢复备份或检查 Windows 代理设置。'
@@ -21,7 +22,7 @@ const errors = {
 
 const { matchNode } = require('./node-memory.cjs')
 
-function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription, memory, lightweight, tunHelper, launch = launchCore }) {
+function createVpn({ directory, lookup, pool, testPool = pool, getStrategy = ()=>defaults, proxy, notify, activeSubscription, memory, lightweight, tunHelper, launch = launchCore }) {
   const portFile = directory && path.join(directory, 'mixed-port.json')
   const validPort = value => Number.isInteger(value) && value >= 0 && value <= 65535
   let preferredPort = 0
@@ -88,13 +89,22 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
   }
   function activeEntry(key) {
     const entry = lookup(key)
-    if (activeSubscription?.() === 'auto') return entry?.eligible || key === 'auto' ? entry : null
+    if (activeSubscription?.() === 'auto') {
+      if (key === 'auto') return entry
+      return entry?.eligible && !getStrategy().excludedSubscriptions.includes(entry.subscriptionId) ? entry : null
+    }
     return activeSubscription && entry?.subscriptionId !== activeSubscription() ? null : entry
+  }
+  let loadedTests = new Set()
+  async function applyRoute(entry, nextMode = mode, tun = tunActive) {
+    const tests = tun && testPool ? testPool() : []
+    await core.select(entry,nextMode,tun,tests)
+    loadedTests = new Set(tests.map(e=>e.node.key))
   }
   async function selectEntry(entry) {
     if (!entry) return '节点已更新或缺少连接参数，请刷新订阅后重新选择。'
     if (entry.members?.length === 0) return emptyPool
-    if (core?.alive) await core.select(entry, mode, tunActive)
+    if (core?.alive) await applyRoute(entry)
     selected = entry
     autoNode = undefined
     selectionWarning = !entry.members && memory && !memory.remember(entry) ? '节点已选中，但无法保存到本机。' : ''
@@ -135,7 +145,59 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
     send()
     return error
   }
-  // Mihomo schedules health checks itself, including in TUN mode. Poll only its local decision.
+  // The url-test group owns the full periodic scan and selection. Probe just
+  // its current member between scans, including while the window is hidden.
+  let health, nextCheck = 0, retryAfter = 0, checkedKey
+  function stopHealth() {
+    health?.abort()
+    health = checkedKey = undefined
+    nextCheck = retryAfter = 0
+  }
+  async function checkCurrent(failed = false) {
+    if (health || action || closing || mode === 'direct' || !core?.alive || !selected?.members?.length) return
+    const owner = core, group = selected
+    const member = group.members.find(e => e.node.key === autoNode?.key)
+    if (!member) return
+    const now = Date.now()
+    const interval = (group.strategy.currentInterval ?? defaults.currentInterval) * 1000
+    // A failed group scan also updates the reported member. That observation
+    // belongs to the same outage and must not start another scan immediately.
+    if (!autoNode.alive && now < retryAfter) return
+    if (autoNode.alive && !failed) retryAfter = 0
+    if (checkedKey !== member.node.key) {
+      checkedKey = member.node.key
+      nextCheck = (autoNode.checkedAt || now) + interval
+      if (!autoNode.alive) nextCheck = 0
+    }
+    if (!failed && now < nextCheck) return
+    const task = health = new AbortController()
+    const valid = () => !task.signal.aborted && core === owner && selected === group && !closing
+    nextCheck = now + interval
+    try {
+      if (!failed && autoNode.alive) {
+        await owner.testLoaded([member], (key,ms) => {
+          if (!valid()) return
+          failed = ms == null
+          notify({samples:{[key]:ms},target:group.strategy.target})
+        },task.signal,targets[group.strategy.target])
+      } else failed = true
+      if (!valid()) return
+      if (failed) {
+        // Ask the group to re-evaluate now. Never pin a candidate or change the region filter.
+        await owner.refreshAutomatic(task.signal)
+        historyTime = 0
+      }
+    } catch { /* A fully unavailable group is retried at the current-node interval. */ }
+    finally {
+      if (health === task) {
+        health = undefined
+        if (valid()) {
+          if (failed) nextCheck = retryAfter = Date.now() + interval
+          void inspectChoice()
+        }
+      }
+    }
+  }
   async function inspectChoice() {
     if (inspecting || closing || action || !core?.alive || !selected?.members) return
     if (Date.now() >= selected.expiresAt) {
@@ -148,11 +210,13 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
     try {
       const next = await owner.automaticChoice()
       if (core !== owner || selected !== group || action || closing) return
+      const failed = next?.alive === false && autoNode?.alive !== false
       if (next?.key !== autoNode?.key || next?.checkedAt !== autoNode?.checkedAt || next?.alive !== autoNode?.alive) {
         autoNode = next
         historyTime = 0
         send()
       }
+      if (next) void checkCurrent(failed)
       // Read existing samples, including those of candidates that were not selected.
       if (!testing && Date.now() - historyTime >= 5000) {
         const samples = await owner.automaticDelays()
@@ -173,6 +237,7 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
     await initializePort()
     if (portWarning) throw Error(portWarning)
     core = await launch(directory, false, async () => {
+      stopHealth()
       tunActive = false
       traffic?.stop()
       traffic = undefined
@@ -183,7 +248,7 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
     }, port ?? preferredPort, elevated, tunHelper)
     try {
       if (closing) throw Error('Stopped')
-      if (selected || mode === 'direct') await core.select(selected || null, mode, elevated)
+      if (selected || mode === 'direct') await applyRoute(selected || null, mode, elevated)
       if (elevated) await core.check(selected)
       if (closing || !core?.alive) throw Error('Stopped')
       tunActive = elevated
@@ -193,14 +258,13 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
       throw error
     }
     startedAt = Date.now()
+    // A hidden window samples traffic every five seconds. Keep shorter node checks on schedule.
     traffic = monitor(core, data => {
       notify({ traffic: data })
       if (selected?.members) void inspectChoice()
-    }, lightweight)
+    }, lightweight, checkCurrent)
   }
-  async function stop(restarting = false) {
-    const code = await proxy.disable()
-    if (restarting && code === 3) return code
+  async function stopCore(restarting) {
     traffic?.stop()
     traffic = undefined
     if (core) {
@@ -210,6 +274,12 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
     tunActive = false
     core = startedAt = undefined
     if (!restarting) syncSubscription()
+  }
+  async function stop(restarting = false) {
+    stopHealth()
+    const code = await proxy.disable()
+    if (restarting && code === 3) return code
+    await stopCore(restarting)
     return code
   }
   async function restart() {
@@ -259,7 +329,7 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
         if (!modes.includes(key)) return '无效的代理模式。'
         if (key !== 'direct' && selected?.members?.length === 0) return emptyPool
         if (key !== 'direct' && !selected && (proxy.enabled || tunActive)) return '请先选择代理节点。'
-        if (core?.alive) await core.select(selected, key, tunActive)
+        if (core?.alive) await applyRoute(selected, key)
         mode = key
         break
       case 'tun': {
@@ -310,12 +380,14 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
         break
       }
       case 'reconcile': {
+        const tests = tunActive && testPool ? testPool() : null
+        const refreshTests = tests && (tests.length !== loadedTests.size || tests.some(e=>!loadedTests.has(e.node.key)))
         if (selected?.members) {
           const next = lookup('auto')
           const changed = next.members.length !== selected.members.length ||
             next.members.some((entry,i) => entry.node.key !== selected.members[i].node.key)
-          if (core?.alive && changed) {
-            try { await core.select(next,mode,tunActive) }
+          if (core?.alive && (changed || refreshTests)) {
+            try { await applyRoute(next) }
             catch { selectionWarning = errors.reconcile; break }
           }
           if (changed) autoNode = undefined
@@ -323,7 +395,10 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
           selectionWarning = next.members.length ? '' : emptyPool
           break
         }
-        if (!selected || selected.subscriptionId !== key.id) break
+        if (!selected || selected.subscriptionId !== key.id) {
+          if (refreshTests) await applyRoute(selected)
+          break
+        }
         if (!key.nodes) {
           if (!core?.alive) { selected = undefined; selectionWarning = '' }
           break
@@ -335,7 +410,7 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
           break
         }
         if (core?.alive && entry.node.key !== selected.node.key) {
-          try { await core.select(entry, mode, tunActive) }
+          try { await applyRoute(entry) }
           catch { selectionWarning = errors.reconcile; break }
         }
         selected = entry
@@ -366,11 +441,13 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
     try {
       const signal = job.cancel.signal
       const progress = (key,ms) => {
-        if (!signal.aborted) notify(job.target ? {samples:{[key]:ms},target:job.target} : {key,ms})
+        if (signal.aborted) return
+        notify(job.target ? {samples:{[key]:ms},target:job.target} : {key,ms})
+        if (ms == null && job.group === selected && key === autoNode?.key) void checkCurrent(true)
       }
       if (job.live) {
         await job.live.testLoaded(job.members, progress, signal, job.url)
-        if (job.live !== core || job.group !== selected || mode === 'direct') return errors.delay
+        if (job.live !== core || job.group !== selected || (job.target && mode === 'direct')) return errors.delay
       }
       if (!entries.length || signal.aborted) return
       job.probe = await launch(directory, true)
@@ -405,21 +482,28 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
       const strategy = value?.scope === 'strategy'
       const target = Array.isArray(value) ? 'http' : value?.target
       if (typeof target !== 'string' || !Object.hasOwn(targets, target)) return { error: '请选择有效的测速地址。' }
-      const live = strategy && core?.alive && mode !== 'direct' && selected?.members?.length &&
-        target === selected.strategy.target ? core : null
+      const useGroup = strategy && mode !== 'direct' && selected?.members?.length && target === selected.strategy.target
+      const live = core?.alive && (useGroup || (!strategy && tunActive)) ? core : null
       if ((tunActive && !live) || action === 'tun') return { error: '请先关闭 TUN，避免测试请求被本机隧道再次转发。' }
       const unified = value?.unified !== false
       let entries, members = []
       if (strategy) {
-        if (live) members = selected.members
+        const ids = value.excludedSubscriptions ?? getStrategy().excludedSubscriptions
+        if (!validExclusions(ids)) return {error:'自动选择参数无效。'}
+        const excluded = new Set(ids)
+        if (live) members = selected.members.filter(e=>!excluded.has(e.subscriptionId))
         const loaded = new Set(members.map(e=>e.node.key))
-        entries = tunActive ? [] : pool().filter(e=>!loaded.has(e.node.key))
+        entries = tunActive ? [] : pool().filter(e=>!excluded.has(e.subscriptionId) && !loaded.has(e.node.key))
         if (!entries.length && !members.length) return {error:emptyPool}
       } else {
         const keys = Array.isArray(value) ? value : value?.keys
         if (!Array.isArray(keys) || !keys.length || keys.length > 60) return { error: '请先选择测试节点。' }
         entries = keys.map(activeEntry)
         if (entries.some(entry => !entry || entry.members)) return { error: '节点信息已变更，请刷新订阅。' }
+        if (live) {
+          members = entries
+          entries = []
+        }
       }
       const keys = [...members,...entries].map(e=>e.node.key)
       const job = testing = {keys, cancel:new AbortController(), url:targets[target], unified,
@@ -430,6 +514,7 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
       return { state: state(), error }
     }
     if (action) return { error: '请等待当前内核操作完成。' }
+    if (['select','mode','reconcile','restart','stop','tun','tun-clear'].includes(kind)) stopHealth()
     action = kind
     send()
     let error
@@ -448,6 +533,7 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
         try { operation = stop(); await operation } catch { error = recovery }
       }
       operation = null; action = ''; send()
+      if (selected?.members && !closing && kind !== 'reconcile') void inspectChoice()
     }
     return { state: state(), error }
   }
@@ -455,15 +541,25 @@ function createVpn({ directory, lookup, pool, proxy, notify, activeSubscription,
     command, state, syncSubscription, initializePort,
     async reconcile(item) {
       while (operation && !closing) await Promise.allSettled([operation])
-      if (!closing && (selected?.members || item?.id === selected?.subscriptionId)) await command('reconcile', item)
+      if (!closing && (tunActive || selected?.members || item?.id === selected?.subscriptionId)) await command('reconcile', item)
     },
     async shutdown() {
       closing = true
+      stopHealth()
       picking?.abort()
-      await cancel()
-      await Promise.allSettled([operation, testing?.done])
-      try { await stop() }
-      catch { await core?.stop(); throw Error(recovery) }
+      const hadBackup = proxy.pending
+      // Restore Windows immediately, even if a latency probe is still stopping.
+      // An in-flight enable must settle before releasing its lease.
+      const release = async () => {
+        if (operation) await operation.catch(()=>{})
+        await proxy.disable()
+      }
+      const [released] = await Promise.allSettled([release(),cancel(),testing?.done])
+      await stopCore(false)
+      if (!hadBackup && proxy.pending) {
+        try { await proxy.recover({automatic:true}) }
+        catch { throw Error(recovery) }
+      } else if (released.status==='rejected') throw Error(recovery)
     }
   }
 }

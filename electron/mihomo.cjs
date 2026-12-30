@@ -46,7 +46,15 @@ function controller(port, secret) {
       response.on('data', chunk => { value += chunk })
       response.on('error', reject)
       response.on('end', () => {
-        if (response.statusCode < 200 || response.statusCode >= 300) return reject(Error('Core rejected operation'))
+        if (response.statusCode < 200 || response.statusCode >= 300) {
+          const error = Error('Core rejected operation')
+          // Only retain the index. Configuration error messages may contain credentials.
+          if (route.startsWith('/configs?')) {
+            const match = value.match(/"message"\s*:\s*"proxy (\d+):/)
+            if (match) error.proxyIndex = Number(match[1])
+          }
+          return reject(error)
+        }
         try { resolve(value ? JSON.parse(value) : {}) } catch { reject(Error('Invalid core response')) }
       })
     })
@@ -92,12 +100,12 @@ async function startListener(home, probe, onCrash, preferred, elevated = false, 
   const guarded = elevated ? await tunHelper.launch(home, control, port) : null
   const secret = guarded?.secret || randomBytes(32).toString('hex')
   const api = controller(control, secret)
-  const config = (nodes, mode = 'global', tun = false, unified = true) => JSON.stringify({
+  const config = (nodes, mode = 'global', tun = false, unified = true, extras = []) => JSON.stringify({
     'mixed-port': port, 'bind-address': host, 'allow-lan': false,
     'external-controller': host + ':' + control, secret, 'log-level': 'silent',
     'geo-auto-update': false, 'find-process-mode': probe ? 'off' : 'always',
     profile: {'store-selected':false}, 'unified-delay': unified,
-    proxies: (nodes[0]?.members && mode === 'direct' ? [] : nodes[0]?.members ?? nodes)
+    proxies: (nodes[0]?.members && mode === 'direct' ? [] : nodes[0]?.members ?? nodes).concat(extras)
       .map(({ config, node }) => ({ ...config, name: node.key })),
     ...routing(probe ? null : nodes[0], probe ? 'rule' : mode, !probe && tun)
   })
@@ -152,9 +160,9 @@ async function startListener(home, probe, onCrash, preferred, elevated = false, 
     memoryStream.on('error', () => {})
   }
 
-  async function load(nodes, mode, tun, unified) {
+  async function load(nodes, mode, tun, unified, extras) {
     if (closed || intentional) throw Error('Closed')
-    await api('/configs?force=false', { payload: config(nodes, mode, tun, unified) }, tun ? 15000 : 6000)
+    await api('/configs?force=false', { payload: config(nodes, mode, tun, unified, extras) }, tun ? 15000 : 6000)
   }
   let active
   async function verifySelection(entry, mode) {
@@ -169,17 +177,32 @@ async function startListener(home, probe, onCrash, preferred, elevated = false, 
       if (probe || closed || intentional || typeof id !== 'string' || !/^[a-zA-Z0-9-]{1,80}$/.test(id)) throw Error('Invalid connection')
       return api(id === 'all' ? '/connections' : '/connections/' + id, null, 4000, 'DELETE')
     },
-    async select(entry, mode = 'global', tun = false) {
+    async select(entry, mode = 'global', tun = false, tests = []) {
       if (probe) throw Error('Probe only')
-      const next = {nodes:entry ? [entry] : [], mode, tun}
+      // Additional outbounds can be measured by name without entering GLOBAL,
+      // the automatic group or the rule list. Never nest a probe inside TUN.
+      const nodes = entry ? [entry] : []
+      const routed = entry?.members && mode === 'direct' ? [] : entry?.members ?? nodes
+      const keys = new Set(routed.map(e=>e.node.key))
+      const extras = tests.filter(e=>!keys.has(e.node.key))
+      const next = {nodes, mode, tun, extras}
       async function apply(settings) {
-        await load(settings.nodes, settings.mode, settings.tun)
+        await load(settings.nodes, settings.mode, settings.tun, true, settings.extras)
         const actual = await api('/configs')
         if (actual.mode?.toLowerCase() !== settings.mode || !!actual.tun?.enable !== settings.tun) throw Error('Mode rejected')
         if (settings.nodes.length) await verifySelection(settings.nodes[0],settings.mode)
       }
       try {
-        await apply(next)
+        for (let retries=0; ; retries++) {
+          try { await apply(next); break }
+          catch (error) {
+            // A malformed test-only outbound must not prevent the selected route from starting.
+            if (!next.extras.length) throw error
+            const index = error.proxyIndex - routed.length
+            if (index >= 0 && index < next.extras.length && retries < 8) next.extras.splice(index,1)
+            else next.extras = []
+          }
+        }
         active = next
       } catch (error) {
         // A failed stop must never re-enable the virtual adapter.
@@ -203,6 +226,12 @@ async function startListener(home, probe, onCrash, preferred, elevated = false, 
       return { key:entry.node.key, name:entry.node.name, source:entry.source, subscriptionId:entry.subscriptionId,
         protocol:entry.node.protocol, port:entry.node.port, delay:last?.delay || null,
         checkedAt:Date.parse(last?.time) || null, alive:info.alive !== false }
+    },
+    async refreshAutomatic(signal) {
+      const group = active?.nodes[0]
+      if (!group?.members?.length || active.mode === 'direct' || signal.aborted) return
+      const url = targets[group.strategy.target]
+      await api('/group/auto/delay?timeout=5000&expected=204&url=' + encodeURIComponent(url), null, 12000, 'GET', signal)
     },
     async automaticDelays() {
       const members = active?.nodes[0]?.members

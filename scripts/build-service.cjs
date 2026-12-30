@@ -11,22 +11,25 @@ const candidates = [
 const csc = candidates.find(candidate => fs.existsSync(candidate))
 if (!csc) throw Error('未找到 .NET Framework C# 编译器 csc.exe，请确认系统已安装 .NET Framework 4.x。')
 
-const source = path.join(root, 'service', 'MantaTunService.cs')
-const outDir = path.join(root, 'electron', 'native')
-const output = path.join(outDir, 'manta-tun-service.exe')
-const temp = output + '.tmp.exe'
-fs.mkdirSync(outDir, { recursive: true })
+function build(source, output, references = []) {
+  fs.mkdirSync(path.dirname(output), { recursive: true })
+  const temp = output + '.tmp.exe'
+  try {
+    execFileSync(csc, [
+      '/nologo', '/optimize+', '/target:winexe', '/platform:x64',
+      '/out:' + temp, '/r:System.dll', '/r:System.Core.dll', ...references,
+      path.join(root, source)
+    ], { stdio: 'inherit', windowsHide: true })
+    fs.renameSync(temp, output)
+    console.log('Built', path.relative(root, output))
+  } finally {
+    try { if (fs.existsSync(temp)) fs.unlinkSync(temp) } catch {}
+  }
+}
 
-try {
-  execFileSync(csc, [
-    '/nologo', '/optimize+', '/target:winexe', '/platform:x64',
-    '/out:' + temp,
-    '/r:System.dll', '/r:System.Core.dll', '/r:System.ServiceProcess.dll',
-    source
-  ], { stdio: 'inherit', windowsHide: true })
-  if (fs.existsSync(output)) fs.unlinkSync(output)
-  fs.renameSync(temp, output)
-  console.log('Built', path.relative(root, output))
-} finally {
-  try { if (fs.existsSync(temp)) fs.unlinkSync(temp) } catch {}
+module.exports = build
+if (require.main === module) {
+  const outDir = path.join(root, 'electron', 'native')
+  build('service/MantaTunService.cs', path.join(outDir, 'manta-tun-service.exe'), ['/r:System.ServiceProcess.dll'])
+  build('windows/WidgetCorners.cs', path.join(outDir, 'widget-corners.exe'))
 }

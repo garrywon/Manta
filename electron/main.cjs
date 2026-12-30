@@ -1,7 +1,8 @@
 const { tr, setLanguage } = require('./language.cjs')
-const { app, shell: desktopShell, BrowserWindow, ipcMain, session, dialog, nativeTheme, clipboard, Menu, Tray, safeStorage, net } = require('electron')
+const { app, shell: desktopShell, BrowserWindow, screen, ipcMain, session, dialog, nativeTheme, clipboard, Menu, Tray, safeStorage, net } = require('electron')
 const { createSubscriptions, download, SubscriptionError } = require('./subscriptions.cjs')
-const { usable } = require('./strategy.mjs')
+const { includedPlans } = require('./strategy.mjs')
+const { nodeLabel } = require('../src/regions.mjs')
 const { createVpn } = require('./vpn.cjs')
 const { createTunHelper } = require('./tun-guard.cjs')
 const { diagnose } = require('./diagnostics.cjs')
@@ -14,6 +15,7 @@ const { execFile } = require('node:child_process')
 const { openProgress } = require('./progress.cjs')
 const { profileMenu, trayMenu } = require('./tray.cjs')
 const { subscriptionUpdates } = require('./updates.cjs')
+const { createTrafficWindow } = require('./traffic-window.cjs')
 const { productName, author, homepage } = require('../package.json')
 
 app.setName(productName)
@@ -35,8 +37,12 @@ let devServer
 
 async function startDevServer() {
   const { createServer } = await import('vite')
+  // Vite can exit the process itself on terminal EOF or SIGTERM. Its close
+  // hook must wait for the same cleanup as the tray's Quit command.
+  process.stdin.once('end',()=>app.quit())
   devServer = await createServer({
     root,
+    plugins:[{name:'manta-shutdown', closeBundle:()=>shutdownTask}],
     server: {
       host: '127.0.0.1', port: 5173, strictPort: true, open: false,
       watch: { ignored: ['**/release/**', '**/test-results/**', '**/dist/**'] }
@@ -145,15 +151,19 @@ async function runSubscription(action,input) {
 }
 
 const tunHelper = createTunHelper({ directory: app.getPath('userData') })
+const systemProxy = windowsProxy(app.getPath('userData'), shell)
 const vpn = createVpn({
   lightweight: () => lightweight && (!window?.isVisible() || window.isMinimized()),
   directory: app.getPath('userData'),
   tunHelper,
   lookup: subscriptions.lookup,
   pool: subscriptions.pool,
+  getStrategy: subscriptions.strategy,
+  testPool: () => subscriptions.views().flatMap(plan =>
+    plan.nodes.filter(node => node.key).map(node => subscriptions.lookup(node.key)).filter(Boolean)),
   memory: subscriptions.memory,
   activeSubscription: () => subscriptions.active()?.id,
-  proxy: windowsProxy(app.getPath('userData'), shell),
+  proxy: systemProxy,
   notify(data) {
     if (data.state) updateTray()
     if (!window || window.isDestroyed()) return
@@ -261,7 +271,7 @@ async function trayVpn(action, value) {
       tun:state.tun ? tr('TUN 已开启。') : tr('TUN 已关闭。'),
       start:tr('本机代理已开启。'),stop:tr('本机代理已关闭。'),restart:tr('Mihomo 内核已重启。')
     }[action]
-    trayNotice(message || tr('已选择「') + (state.current.key==='auto' ? tr('自动选择') : state.current.name) + tr('」') +
+    trayNotice(message || tr('已选择「') + (state.current.key==='auto' ? tr('自动选择') : nodeLabel(state.current.name)) + tr('」') +
       (!state.running ? tr('，开启代理后使用。') : state.mode === 'direct' ? tr('，当前仍为直连。') : tr('。')))
   } catch { trayNotice(tr('操作未完成，请检查代理状态。'),true) }
   finally { updateTray() }
@@ -300,6 +310,28 @@ ipcMain.handle('about:open', (event, destination) => {
   if (destination === 'github') return desktopShell.openExternal(homepage)
   if (destination === 'email') return desktopShell.openExternal('mailto:' + author.email)
   throw Error(tr('未知链接'))
+})
+
+// Native draggable regions swallow hover events on the interactive traffic chart.
+let chartDrag
+ipcMain.on('window:drag', (event, phase) => {
+  if (!trusted(event) || !window.isVisible() || window.isFullScreen()) return
+  if (phase === 'end') { chartDrag = null; return }
+  const cursor = screen.getCursorScreenPoint()
+  if (phase === 'start') {
+    const bounds = window.getBounds()
+    const normal = window.isMaximized() ? window.getNormalBounds() : bounds
+    chartDrag = { x:Math.round((cursor.x - bounds.x) * normal.width / bounds.width),
+      y:cursor.y - bounds.y, width:normal.width, height:normal.height, cursor }
+  } else if (phase === 'move' && chartDrag) {
+    if (window.isMaximized()) {
+      if (Math.hypot(cursor.x - chartDrag.cursor.x, cursor.y - chartDrag.cursor.y) < 4) return
+      window.unmaximize()
+    }
+    // Re-reading the size on each move accumulates fractional DPI rounding on Windows.
+    const {x,y,width,height} = chartDrag
+    window.setBounds({x:cursor.x-x, y:cursor.y-y, width, height})
+  }
 })
 
 ipcMain.on('window:action', (event, action) => {
@@ -388,7 +420,7 @@ function updateTray() {
   }}))
   tray.setContextMenu(Menu.buildFromTemplate(trayMenu({
     state:connection, activeId:active?.id, views, shortcuts, folders,
-    nodeViews:active?.id==='auto' ? views.filter(v=>usable(v)) : active ? [active] : [],
+    nodeViews:active?.id==='auto' ? includedPlans(views,subscriptions.strategy().excludedSubscriptions) : active ? [active] : [],
     run:trayVpn, activate:traySubscription, quit:()=>app.quit(),
     openPage(page) {
       showWindow()
@@ -453,6 +485,7 @@ function createWindow() {
   window.webContents.setWindowOpenHandler(() => ({ action: 'deny' }))
   window.webContents.on('will-navigate', event => event.preventDefault())
   window.once('ready-to-show', () => window.show())
+  window.on('query-session-end', ()=>app.quit())
   window.on('close', event => {
     if (quitting || !tray || tray.isDestroyed()) return
     event.preventDefault()
@@ -462,13 +495,21 @@ function createWindow() {
   return window.loadURL(pageURL)
 }
 
-if (!app.requestSingleInstanceLock()) app.quit()
+const ownsLock = app.requestSingleInstanceLock()
+if (!ownsLock) app.quit()
 else {
   app.on('second-instance', showWindow)
+  for (const signal of ['SIGINT','SIGBREAK','SIGTERM']) process.on(signal,()=>app.quit())
   app.whenReady().then(async () => {
     nativeTheme.on('updated', syncWindowTheme)
     session.defaultSession.setPermissionRequestHandler((_wc, _perm, reply) => reply(false))
     if (development) await startDevServer()
+    createTrafficWindow({trusted, pageURL, showWindow, getState:()=>vpn.state(), run:trayVpn, send:(...args)=>{
+      if (window && !window.isDestroyed()) window.webContents.send('desktop-traffic:event',...args)
+    }})
+    // Only the lock owner may recover an interrupted session. Leave the
+    // manual recovery control available if ownership cannot be verified.
+    await systemProxy.recover({automatic:true}).catch(()=>{})
     await vpn.initializePort()
     await tunHelper.refresh()
     // Warm the elevated helper in the background so the next TUN toggle is fast.
@@ -481,14 +522,13 @@ else {
     app.quit()
   })
 }
-let shutdownStarted = false
+let shutdownTask
 app.on('before-quit', event => {
-  if (quitting) return
+  if (!ownsLock || quitting) return
   event.preventDefault()
-  if (shutdownStarted) return
-  shutdownStarted = true
+  if (shutdownTask) return
   updates.stop()
-  vpn.shutdown().catch(error => dialog.showErrorBox(tr('请检查 Windows 代理'), error.message))
+  shutdownTask = vpn.shutdown().catch(error => dialog.showErrorBox(tr('请检查 Windows 代理'), error.message))
     .then(() => tunHelper.stopService().catch(() => {}))
     .finally(() => {
       quitting = true

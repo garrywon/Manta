@@ -24,4 +24,17 @@ $script:mock = @{ Flags = 3; Server = 'external.invalid:8888' }
 if ((Restore-MantaProxy $record) -ne 3 -or $script:changes -ne 1) { throw 'changed external proxy' }
 $script:mock = @{ Flags = 1; Server = $owned.Server }
 if ((Restore-MantaProxy $record) -ne 3 -or $script:changes -ne 1) { throw 'overwrote external change to flags' }
+function Test-MantaListener($Number) {
+    if ($Number -ne 9800) { throw 'unexpected port' }
+    return $script:listening
+}
+$script:mock = $owned
+$script:listening = $true
+try { Restore-MantaProxy $record -Automatic; throw 'accepted live port' }
+catch { if ($_.Exception.Message -ne 'Cannot confirm stale proxy') { throw } }
+if ($script:changes -ne 1) { throw 'changed a live proxy' }
+$script:listening = $false
+if ((Restore-MantaProxy $record -Automatic) -ne 0 -or $script:changes -ne 2) { throw 'stale proxy not restored' }
+$script:mock = @{Flags=3; Server='external.invalid:8888'}
+if ((Restore-MantaProxy $record -Automatic) -ne 3 -or $script:changes -ne 2) { throw 'automatic recovery changed external proxy' }
 'Simulated WinINet restore and external ownership checks OK'

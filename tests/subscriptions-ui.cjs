@@ -16,7 +16,7 @@ async function test() {
       res.writeHead(302, { Location: '/test?token=private-link' })
       return res.end()
     }
-    if (req.url === '/plain') return res.end(Buffer.from('vless://fake@host.example:443#Test').toString('base64'))
+    if (req.url === '/plain') return res.end(Buffer.from('vless://00000000-0000-4000-8000-000000000002@host.example:443#Test').toString('base64'))
     if (!req.url.startsWith('/test?') || fail) {
       res.writeHead(403)
       return res.end()
@@ -70,6 +70,50 @@ async function test() {
 
   try {
     await launch()
+    await button('界面设置').click()
+    await button('顶部栏').click()
+    // Focus the test window and wait for the new header to settle before
+    // taking coordinates and starting the synthetic pointer capture.
+    await page.bringToFront()
+    const canvas = page.locator('.traffic-strip canvas')
+    await canvas.hover()
+    const chart = await canvas.boundingBox()
+    // Playwright pointer events don't move the OS cursor. Supply screen coordinates
+    // in the disposable Electron process and verify the real window displacement.
+    const origin = await app.evaluate(({screen,BrowserWindow})=>{
+      const win = BrowserWindow.getAllWindows()[0]
+      const [x,y] = win.getPosition()
+      globalThis.dragSize = win.getSize()
+      const original = screen.getCursorScreenPoint
+      globalThis.restoreCursor = ()=>{ screen.getCursorScreenPoint = original }
+      let step = 0
+      screen.getCursorScreenPoint = ()=>{
+        const fraction = Math.min(1,step++/24)
+        return {x:x+300+Math.round(24*fraction),y:y+20+Math.round(14*fraction)}
+      }
+      return [x,y]
+    })
+    await page.mouse.move(chart.x+50,chart.y+15)
+    await page.mouse.down()
+    // Space the synthetic moves across frames so Chromium cannot coalesce the test cursor steps.
+    for (let i=1;i<=24;i++) {
+      await page.mouse.move(chart.x+50+i,chart.y+15+i*14/24)
+      await page.evaluate(()=>new Promise(requestAnimationFrame))
+    }
+    await page.mouse.up()
+    const moved = await app.evaluate(({BrowserWindow},origin)=>{
+      globalThis.restoreCursor()
+      const win = BrowserWindow.getAllWindows()[0]
+      const moved = win.getPosition()
+      if (win.getSize().some((n,i)=>Math.abs(n-globalThis.dragSize[i])>1)) {
+        throw Error('Chart drag changed window size '+JSON.stringify([globalThis.dragSize,origin,win.getSize(),moved]))
+      }
+      win.setPosition(...origin)
+      return moved
+    },origin)
+    assert.ok(Math.abs(moved[0]-origin[0]-24)<=1 && Math.abs(moved[1]-origin[1]-14)<=1)
+    await button('悬浮窗').click()
+    await button('订阅管理').click()
     await page.locator('.import').waitFor()
     const fixedPort = (await page.evaluate(()=>window.vpn.status())).state.preferredPort
     assert.ok(fixedPort > 0 && fixedPort <= 65535)
@@ -86,6 +130,20 @@ async function test() {
     const publicData = await page.evaluate(() => window.subscriptions.list())
     assert.doesNotMatch(JSON.stringify(publicData), /private-|redirect/)
     await button('添加订阅').click()
+    const form = page.locator('.plan-grid > .import:first-child')
+    await form.waitFor()
+    await form.evaluate(el=>Promise.all(el.parentElement.getAnimations({subtree:true})
+      .filter(a=>a.effect.getTiming().iterations!==Infinity).map(a=>a.finished.catch(()=>{}))))
+    const [strategy,editorBox,planBox] = await Promise.all([
+      page.locator('.strategy').boundingBox(),form.boundingBox(),page.locator('.plan').boundingBox()
+    ])
+    assert.ok(editorBox.y>=strategy.y+strategy.height && editorBox.x<planBox.x)
+    assert.ok(Math.abs(editorBox.width-planBox.width)<1 && Math.abs(editorBox.height-planBox.height)<1)
+    assert.ok(await form.evaluate(el=>el.scrollWidth<=el.clientWidth && el.contains(document.activeElement)))
+    await capture('subscription-add-card')
+    await button('取消添加').click()
+    await form.waitFor({state:'detached'})
+    await button('添加订阅').click()
     await add(base + '/redirect')
     assert.equal(await page.locator('.plan').count(), 1)
     assert.ok(await page.evaluate(()=>window.cardTransitions.includes('added')))
@@ -96,6 +154,7 @@ async function test() {
     await page.getByText('13 GB', {exact:true}).waitFor()
     const editor = page.getByRole('dialog',{name:'编辑订阅'})
     await button('编辑订阅 海岸线路').click()
+    assert.ok(await editor.evaluate(el=>getComputedStyle(el).backdropFilter.includes('blur(')))
     assert.equal(await editor.getByLabel('订阅链接',{exact:true}).getAttribute('type'),'password')
     await editor.getByLabel('更新间隔').fill('360')
     await editor.getByLabel('描述').fill('演示订阅')
@@ -132,6 +191,12 @@ async function test() {
     assert.equal(await page.locator('.plan-bottom').count(),0)
     assert.equal(await page.locator('.plan-head .update').first().innerText(),'')
     assert.equal(await page.locator('.plan-head .edit').count(),2)
+    const searchPlans = page.getByRole('searchbox',{name:'搜索订阅'})
+    await searchPlans.fill('演示订阅')
+    await page.waitForFunction(()=>document.querySelectorAll('.plan').length===1)
+    assert.equal(await page.locator('.plan-head small').innerText(),'演示订阅')
+    assert.match(await page.locator('.plan-title .node-total').innerText(),/4 个节点/)
+    await searchPlans.clear()
     await button('代理节点').click()
     assert.equal(await page.getByLabel('筛选订阅').count(),0)
     assert.equal(await page.locator('.node-list .node-card').count(), 4)
@@ -166,12 +231,38 @@ async function test() {
     const settings = button('设置自动选择')
     const catalog = page.locator('.strategy .disclose')
     await verifyFold(settings)
+    const subscriptions = page.locator('#strategy-subscriptions')
+    const checkGaps = async menu=>{
+      const gaps = await menu.locator('.picker-scroll > button').evaluateAll(rows=>rows.slice(1).map((row,i)=>
+        row.getBoundingClientRect().top-rows[i].getBoundingClientRect().bottom))
+      assert.ok(gaps.length && gaps.every(gap=>gap>=3.9),JSON.stringify(gaps))
+    }
+    const feed = name=>subscriptions.getByRole('button',{name,exact:true})
+    await button('包含订阅').click()
+    assert.equal(await subscriptions.locator('button[aria-pressed=true]').count(),3)
+    await checkGaps(subscriptions)
+    await feed('127.0.0.1').click()
+    assert.equal(await button('包含订阅').innerText(),'海岸线路')
+    await capture('strategy-subscriptions')
+    await feed('海岸线路').click()
+    assert.ok(await button('保存并使用').isDisabled())
+    assert.ok(await button('立即检测').isDisabled())
+    await feed('全部可用订阅').click()
+    assert.equal(await button('包含订阅').innerText(),'全部可用订阅')
+    await page.keyboard.press('Escape')
     await button('固定地区').click()
     await button('日本').click()
     await button('新加坡').click()
     assert.equal(await page.locator('.region-menu button[aria-pressed=true]').count(),2)
+    await checkGaps(page.locator('.region-menu'))
+    assert.ok(await button('全部地区').evaluate(b=>b.firstElementChild.getBoundingClientRect().left-b.getBoundingClientRect().left < 16))
+    await capture('strategy-regions')
     await page.keyboard.press('Escape')
-    await page.getByLabel('检测间隔').selectOption('60')
+    await page.getByLabel('当前节点检测间隔').selectOption('15')
+    await page.getByLabel('全局检测间隔').selectOption('60')
+    await page.getByLabel('切换阈值').click()
+    await capture('strategy-threshold')
+    await page.keyboard.press('Escape')
     await page.getByLabel('切换阈值').selectOption('1500')
     await verifyFold(catalog)
     await verifyFold(catalog)
@@ -184,14 +275,22 @@ async function test() {
     assert.equal(await page.locator('.strategy .entry').count(),candidates.length)
     assert.equal(await page.locator('.strategy .entry [aria-label="候选节点"]').count(),2)
     assert.equal(await page.locator('.strategy .entry.current').count(),0)
+    await button('包含订阅').click()
+    await feed('127.0.0.1').click()
+    await page.keyboard.press('Escape')
+    assert.equal(await page.locator('.strategy .entry').count(),candidates.length-1)
     await button('保存并使用').click()
-    await button('当前策略').waitFor()
+    await page.locator('.strategy.selected h3 svg').waitFor()
+    await button('当前策略').click()
+    await page.getByText(/已使用自动选择/).waitFor()
     await page.locator('.toast').waitFor({state:'hidden'})
     await capture('auto-strategy')
     await button('代理节点').click()
-    assert.equal(await page.locator('.node-card').count(),candidates.length)
+    assert.equal(await page.locator('.node-card').count(),candidates.length-1)
     await button('连接管理').click()
-    await page.locator('.auto-route').getByText('开启代理后自动选择节点').waitFor()
+    await page.locator('.auto-summary').getByText('开启代理后自动选择节点').waitFor()
+    await page.getByText('2 个候选节点',{exact:true}).waitFor()
+    await capture('automatic-waiting')
     assert.equal(await page.getByLabel('快速选择节点').count(),0)
     const automatic = (await page.evaluate(()=>window.vpn.status())).state
     assert.equal(automatic.running,false)
@@ -201,10 +300,13 @@ async function test() {
     await page.reload()
     await page.locator('.splash').waitFor({state:'detached',timeout:35000})
     await button('订阅管理').click()
-    await button('当前策略').waitFor()
+    await page.locator('.strategy.selected h3 svg').waitFor()
+    assert.ok(await button('当前策略').isEnabled())
     await button('设置自动选择').click()
     assert.equal(await button('固定地区').innerText(),'日本、新加坡')
-    assert.equal(await page.getByLabel('检测间隔').inputValue(),'60')
+    assert.equal(await button('包含订阅').innerText(),'海岸线路')
+    assert.equal(await page.getByLabel('当前节点检测间隔').inputValue(),'15')
+    assert.equal(await page.getByLabel('全局检测间隔').inputValue(),'60')
     assert.equal(await page.getByLabel('切换阈值').inputValue(),'1500')
     await button('选择订阅 海岸线路').click()
     await activePlan('海岸线路')
@@ -354,7 +456,8 @@ async function test() {
     await page.getByText('此订阅未提供规则').waitFor()
     await button('代理节点').click()
     await page.locator('.node-card.chosen').getByText('LoopA').waitFor()
-    await page.locator('.current-node').getByText(/44446/).waitFor()
+    assert.equal(after.state.current.port,44446)
+    assert.doesNotMatch(await page.locator('.current-node').innerText(),/44446/)
     for (const [label,mode] of [['规则','rule'],['直连','direct'],['全局','global']]) {
       await button(label).click()
       await page.locator('.current-node .toggle button[aria-pressed="true"]:enabled').filter({hasText:label}).waitFor()

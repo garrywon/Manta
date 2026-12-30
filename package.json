@@ -6,7 +6,7 @@
     "email": "wong119685@gmail.com"
   },
   "homepage": "https://github.com/garrywon/Manta",
-  "version": "1.2.0",
+  "version": "1.3.1",
   "private": true,
   "description": "Manta · Windows 网卡配置与 Mihomo 代理管理",
   "main": "electron/main.cjs",

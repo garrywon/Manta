@@ -9,10 +9,12 @@ import { sample } from './preview'
 import { profileShortcuts } from './profiles.mjs'
 import QuickProfiles from './QuickProfiles.vue'
 import OperationStatus from './OperationStatus.vue'
+import { simpleMode } from './motion.js'
 import AboutDialog from './AboutDialog.vue'
 import WindowControls from './WindowControls.vue'
 import SubscriptionPanel from './SubscriptionPanel.vue'
 import TrafficFloat from './TrafficFloat.vue'
+import GlassFilter from './GlassFilter.vue'
 import { floating, theme, themes, trafficStyle } from './appearance.js'
 const trafficStats = shallowRef(null)
 const proxyActive = ref('')
@@ -246,6 +248,7 @@ onMounted(async () => {
 </script>
 
 <template>
+  <GlassFilter v-if="!simpleMode"/>
   <Transition name="splash" appear>
     <div v-if="booting" class="splash" role="status" :aria-label="tr('正在启动 Manta')">
       <span aria-hidden="true"></span>
@@ -259,7 +262,7 @@ onMounted(async () => {
         <span class="manta-mark" :data-proxy="proxyActive" :class="{active:proxyActive}" aria-hidden="true"></span>
         <component :is="floating ? Menu : PanelLeft" :size="18" aria-hidden="true" />
       </button>
-      <AboutDialog />
+      <AboutDialog :proxy="proxyActive"/>
       <TrafficFloat v-if="trafficStyle==='header'" :stats="trafficStats" top />
       <div class="spacer"></div>
       <span v-if="!bridge" class="demo">{{ tr('演示模式 · 不写入系统') }}</span>
@@ -317,9 +320,11 @@ onMounted(async () => {
                   <h2 class="adapter-picker">
                     <span>{{ current.name }}</span><ChevronDown :size="17" />
                     <select :aria-label="tr('选择网络适配器')" :value="selected" :disabled="loading" @change="select(adapters[$event.target.selectedIndex].id)">
-                      <option v-for="a in adapters" :key="a.id" :value="a.id">
-                        {{ a.name }} · {{ status(a) }}{{ a.config.ip ? ' · ' + a.config.ip : '' }}{{ a.blocked ? tr(' · 只读') : '' }}{{ dirty(a) ? tr(' · 已编辑') : '' }}
-                      </option>
+                      <div class="picker-scroll">
+                        <option v-for="a in adapters" :key="a.id" :value="a.id">
+                          {{ a.name }} · {{ status(a) }}{{ a.config.ip ? ' · ' + a.config.ip : '' }}{{ a.blocked ? tr(' · 只读') : '' }}{{ dirty(a) ? tr(' · 已编辑') : '' }}
+                        </option>
+                      </div>
                     </select>
                   </h2>
                   <span class="badge" :class="{ connected: current.status === 'Up' }"><i :class="{ up: current.status === 'Up' }"></i>{{ status(current) }}</span>

@@ -12,15 +12,16 @@ watch(language, value => {
 export const tr = (text, alternate) => language.value === 'en' ? alternate ?? english(text) : text
 
 const names = new Intl.DisplayNames(['en'], { type:'region', style:'short' })
+const englishRegion = code => code === 'tw' ? 'Taiwan, China' : names.of(code.toUpperCase())
 export function localizedRegion(name) {
   const region = identify(name)
   if (!region || language.value !== 'en') return region
-  return { code:region.code, label:names.of(region.code.toUpperCase()) }
+  return { code:region.code, label:englishRegion(region.code) }
 }
 
 export function regionSummary(codes, nodes) {
   if (language.value !== 'en') return regionLabel(codes, nodes)
   if (!codes.length) return tr('全部地区')
-  const labels = codes.slice(0,2).map(code=>names.of(code.toUpperCase())).join(', ')
+  const labels = codes.slice(0,2).map(englishRegion).join(', ')
   return codes.length > 2 ? labels + ' +' + (codes.length - 2) : labels
 }

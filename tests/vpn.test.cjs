@@ -200,6 +200,64 @@ test('one switch prepares the selected node first and restores before stopping',
   await vpn.shutdown()
 })
 
+test('quit releases Windows before waiting for a slow probe, then stops the listener',async()=>{
+  const {vpn,proxy,callbacks,events} = fixture()
+  await vpn.command('select','A')
+  await vpn.command('enable')
+  let finish, started
+  const running = new Promise(resolve=>{ started=resolve })
+  callbacks.probe = ()=>new Promise(resolve=>{ finish=resolve; started() })
+  const probe = vpn.command('delay',['B'])
+  await running
+  const quit = vpn.shutdown()
+  assert.equal(proxy.enabled,false)
+  assert.ok(!events.includes('stop'))
+  finish()
+  await Promise.all([probe,quit])
+  assert.equal(vpn.state().running,false)
+  assert.ok(events.indexOf('restore')<events.indexOf('stop'))
+})
+
+test('quit waits for a pending enable and retries a failed release after stopping the listener',async()=>{
+  const {vpn,proxy,events} = fixture()
+  let finish, started
+  const enabling = new Promise(resolve=>{ started=resolve })
+  proxy.enable = async()=>{
+    await new Promise(resolve=>{ finish=resolve; started() })
+    proxy.enabled=true
+  }
+  proxy.disable = async()=>{
+    assert.equal(proxy.enabled,true)
+    proxy.enabled=false
+    proxy.pending=true
+    throw Error('interrupted')
+  }
+  proxy.recover = async options=>{
+    assert.deepEqual(options,{automatic:true})
+    assert.ok(events.includes('stop'))
+    proxy.pending=false
+  }
+  await vpn.command('select','A')
+  const enable = vpn.command('enable')
+  await enabling
+  const quit = vpn.shutdown()
+  finish()
+  await Promise.all([enable,quit])
+  assert.equal(vpn.state().pending,false)
+  assert.equal(vpn.state().system,false)
+  assert.equal(vpn.state().running,false)
+})
+
+test('quit turns off an active TUN session',async()=>{
+  const {vpn,events} = fixture()
+  await vpn.command('select','A')
+  assert.equal((await vpn.command('tun',true)).state.tun,true)
+  await vpn.shutdown()
+  assert.equal(vpn.state().tun,false)
+  assert.equal(vpn.state().running,false)
+  assert.ok(events.includes('stop'))
+})
+
 test('one-click activation cleans up on a failed proxy takeover',async()=>{
   const {vpn,proxy,events} = fixture()
   proxy.enable = async () => { throw Error('denied') }

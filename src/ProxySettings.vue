@@ -1,5 +1,6 @@
 <script setup>
 import { tr } from './i18n.js'
+import { nodeLabel } from './regions.mjs'
 import { computed, ref, watch } from 'vue'
 import { Cable, Cpu, Gauge, Network, LoaderCircle, RotateCw, ShieldCheck } from 'lucide-vue-next'
 import ProxySwitch from './ProxySwitch.vue'
@@ -42,7 +43,7 @@ const methods = [
       </div>
       <small v-if="action && action!=='port'" role="status">{{ status }}</small>
       <small v-else-if="!state.current && state.mode!=='direct'">{{ tr('开启时将从当前订阅中自动选择可连接的节点。') }}</small>
-      <small v-else-if="state.current">{{ tr('已选节点 ·') }} {{ state.current.key==='auto' ? tr('自动选择') : state.current.name }}</small>
+      <small v-else-if="state.current">{{ tr('已选节点 ·') }} {{ state.current.key==='auto' ? tr('自动选择') : nodeLabel(state.current.name) }}</small>
     </section>
     <section>
       <h3><Cable :size="17"/>{{ tr('端口设置') }}</h3>
@@ -72,10 +73,15 @@ const methods = [
     <section>
       <h3><Gauge :size="17"/>{{ tr('延迟测试') }}</h3>
       <label>{{ tr('测速地址') }}<select v-model="target" :disabled="!!state.testing?.length">
-        <option v-for="(title,key) in targets" :key="key" :value="key">{{ title }}</option>
+        <div class="picker-scroll">
+          <option v-for="(title,key) in targets" :key="key" :value="key">{{ title }}</option>
+        </div>
       </select></label>
-      <label>{{ tr('测速方式') }}<select v-model="unified" :disabled="!!state.testing?.length">
-        <option :value="true">{{ tr('统一延迟') }}</option><option :value="false">{{ tr('首次延迟') }}</option>
+      <label>{{ tr('测速方式') }}<select v-model="unified" :disabled="!!state.testing?.length || state.tun"
+        :title="state.tun ? tr('TUN 使用运行中内核的统一延迟','TUN uses unified delay from the running core') : ''">
+        <div class="picker-scroll">
+          <option :value="true">{{ tr('统一延迟') }}</option><option :value="false">{{ tr('首次延迟') }}</option>
+        </div>
       </select></label>
     </section>
     <section v-if="typeof state.tunReady === 'boolean'">

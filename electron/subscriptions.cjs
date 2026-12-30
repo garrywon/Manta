@@ -147,12 +147,14 @@ function createSubscriptions(directory, storage, fetchSubscription) {
 
   const strategy = () => {
     const saved = records?.[0]?.strategy || defaults
-    return {...saved,region:regionCodes(saved.region)}
+    return {...defaults,...saved,region:regionCodes(saved.region)}
   }
   const list = () => ({items:execute.views(), activeId:active()?.id, strategy:strategy()})
 
   async function save(next, activeId = active()?.id, settings = strategy()) {
-    const id = next.some(r => r.view.id === activeId) ? activeId : next[0]?.view.id
+    const ids = new Set(next.map(r=>r.view.id))
+    const id = ids.has(activeId) ? activeId : next[0]?.view.id
+    settings = {...settings,excludedSubscriptions:settings.excludedSubscriptions.filter(id=>ids.has(id))}
     // Store aggregate preferences once, even when the first record changes.
     next = next.map(({automatic, strategy, ...record},i) => ({...record, active:record.view.id === id,
       ...(i === 0 ? {automatic:activeId === 'auto',strategy:settings} : {})}))
@@ -169,9 +171,9 @@ function createSubscriptions(directory, storage, fetchSubscription) {
     if (action === 'list') return list()
     if (action === 'strategy') {
       if (!validStrategy(input)) throw new SubscriptionError('自动选择参数无效。')
-      const {region,interval,tolerance,target} = input
-      if (!aggregate(execute.views(),region).length) throw new SubscriptionError('该范围内没有可用节点，请更新订阅或更换地区。')
-      await save(records,'auto',{region:regionCodes(region),interval,tolerance,target})
+      const {region,excludedSubscriptions=[],interval,currentInterval=defaults.currentInterval,tolerance,target} = input
+      if (!aggregate(execute.views(),region,Date.now(),excludedSubscriptions).length) throw new SubscriptionError('该范围内没有可用节点，请更新订阅或更换地区。')
+      await save(records,'auto',{region:regionCodes(region),excludedSubscriptions,interval,currentInterval,tolerance,target})
       return {activeId:'auto',strategy:strategy()}
     }
     const editing = action === 'edit'
@@ -184,7 +186,7 @@ function createSubscriptions(directory, storage, fetchSubscription) {
     if (action === 'details') return { details:details(previous) }
     if (action === 'remove') {
       await save(records.filter(record => record !== previous))
-      return {activeId:active()?.id}
+      return {activeId:active()?.id,strategy:strategy()}
     }
     if (!editing && action !== 'refresh' && action !== 'import') throw new SubscriptionError('不支持的订阅操作。')
     if (action === 'refresh' && previous.view.type === 'local') throw new SubscriptionError('本地配置无需更新。')
@@ -264,18 +266,18 @@ function createSubscriptions(directory, storage, fetchSubscription) {
     }
   }
   execute.busy = () => busy
-  execute.pool = (region = []) => aggregate(execute.views(),region).map(n => execute.lookup(n.key)).filter(Boolean)
+  execute.pool = (region = [],excluded = []) => aggregate(execute.views(),region,Date.now(),excluded).map(n => execute.lookup(n.key)).filter(Boolean)
   // This method is never registered as a renderer IPC action.
   execute.lookup = key => {
     if (key === 'auto') {
       const settings = strategy()
-      const views = execute.views()
-      const members = execute.pool(settings.region)
+      const views = execute.views().filter(v=>!settings.excludedSubscriptions.includes(v.id))
+      const members = execute.pool(settings.region,settings.excludedSubscriptions)
       const expiresAt = views.reduce((next,v) => {
         const expiry = v.usage?.expiresAt
         return expiry && expiry > Date.now() ? Math.min(next,expiry) : next
       }, Infinity)
-      return {node:{key,name:'自动选择',protocol:'URL-Test'},source:'全部可用订阅',subscriptionId:'auto',
+      return {node:{key,name:'自动选择',protocol:'URL-Test'},source:settings.excludedSubscriptions.length?'所选订阅':'全部可用订阅',subscriptionId:'auto',
         members, expiresAt, strategy:settings, rules:[]}
     }
     if (typeof key !== 'string' || !/^[a-f0-9-]{36}-\d{1,5}$/.test(key)) return null

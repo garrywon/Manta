@@ -18,12 +18,12 @@ async function main() {
     const entries = []
     for (const name of ['first','second']) {
       const server = http.createServer((req,res) => {
-        if (name === failing) return req.socket.destroy()
+        if (name === failing || failing === 'all') return req.socket.destroy()
         if (req.method === 'HEAD') res.writeHead(204)
         res.end(name)
       })
       server.on('connect', (req, socket) => {
-        if (name === failing) return socket.destroy()
+        if (name === failing || failing === 'all') return socket.destroy()
         // Terminate the CONNECT tunnel here without opening another socket.
         socket.on('error', () => {})
         socket.write('HTTP/1.1 200 Connection established\r\n\r\n')
@@ -166,7 +166,8 @@ async function main() {
     console.log('Isolated loopback latency and failed switch rollback OK', results)
     // Never use an external health endpoint in this fixture.
     require('../electron/routing.cjs').targets.fixture = url
-    const strategy = {node:{key:'auto'}, members:entries, strategy:{interval:1,tolerance:0,target:'fixture'}}
+    const strategy = {node:{key:'auto'}, subscriptionId:'auto', members:entries,
+      strategy:{interval:180,currentInterval:5,tolerance:500,target:'fixture'}}
     failing = 'first'
     await core.select(strategy)
     await core.check(strategy)
@@ -191,14 +192,60 @@ async function main() {
     assert.equal(detected.first,null)
     assert.ok(detected.second > 0)
     failing = 'second'
+    const signal = new AbortController().signal
+    await core.testLoaded([entries[1]],(key,ms)=>detected[key]=ms,signal,url)
+    assert.equal(detected.second,null)
+    await core.refreshAutomatic(signal)
     await expectChoice('first')
+    console.log('Failed active node replaced without waiting for the 180s group interval')
     await core.select(strategy,'direct')
     await core.check(strategy)
     await core.select(strategy,'rule')
     await core.check(strategy)
     await core.select({...strategy, members:[]})
-    await core.select(entries[0])
-    console.log('Native automatic group: periodic checks, failover, empty pool and manual exit OK')
+    const invalid = {node:{key:'invalid'},config:{type:'invalid'}}
+    await core.select(entries[0],'global',false,[invalid,...entries])
+    const extra = {}
+    await core.testLoaded([entries[1]],(key,ms)=>extra[key]=ms,signal,url)
+    assert.equal(extra.second,null)
+    failing = ''
+    await core.testLoaded([entries[1]],(key,ms)=>extra[key]=ms,signal,url)
+    assert.ok(extra.second > 0)
+    assert.equal(await request(),'first')
+    console.log('Extra test nodes can be measured without changing the routed node')
+
+    // Use the application scheduler and actual controller together. No TUN,
+    // system proxy or non-loopback HTTP endpoint is involved.
+    failing = 'first'
+    const auto = createVpn({proxy:mock, notify(){}, lookup:()=>strategy, activeSubscription:()=>'auto',
+      launch:async()=>core})
+    try {
+      auto.syncSubscription()
+      assert.equal((await auto.command('start')).error,undefined)
+      async function waitForMember(key) {
+        for (let i=0; i<48; i++) {
+          const member = auto.state().autoNode
+          if (member?.key===key && member.alive && member.checkedAt) {
+            assert.equal(await request(),key)
+            return
+          }
+          await new Promise(resolve=>setTimeout(resolve,250))
+        }
+        assert.fail('Timed out waiting for '+key+': '+JSON.stringify(auto.state().autoNode))
+      }
+      await waitForMember('second')
+      failing = 'second'
+      await waitForMember('first')
+      console.log('Automatic 5s current-node probe, early group scan and routed failover OK')
+      failing = 'all'
+      for (let i=0; i<48 && auto.state().autoNode?.alive; i++) {
+        await new Promise(resolve=>setTimeout(resolve,250))
+      }
+      assert.equal(auto.state().autoNode?.alive,false)
+      failing = 'first'
+      await waitForMember('second')
+      console.log('Group recovers from a full outage without manual intervention')
+    } finally { await auto.shutdown() }
   } finally {
     await probe?.stop()
     await core?.stop()

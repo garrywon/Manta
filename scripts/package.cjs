@@ -64,8 +64,10 @@ function installer() {
   try {
     const app = path.join(tmp, 'app')
     stage(app)
+    const prepare = path.join(tmp, 'prepare-upgrade.exe')
+    require('./build-service.cjs')('scripts/PrepareUpgrade.cs', prepare)
     execFileSync(compiler, [
-      '/Qp', '/DAppVersion=' + version, '/DStage=' + app, '/O' + tmp, '/F' + filename,
+      '/Qp', '/DAppVersion=' + version, '/DStage=' + app, '/DPrepareUpgrade=' + prepare, '/O' + tmp, '/F' + filename,
       path.join(__dirname, 'installer.iss')
     ], { stdio:'inherit' })
     const output = path.join(release, filename + '.exe')

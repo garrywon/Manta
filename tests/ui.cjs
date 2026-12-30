@@ -22,6 +22,18 @@ async function preview() {
     const btn = name => page.getByRole('button', { name, exact: true })
     await page.locator('article').waitFor()
     const capture = name => page.screenshot({ path: 'test-results/' + name + '.png', animations: 'disabled' })
+    async function inspectGlow(selector, dark = true) {
+      const surface = page.locator(selector)
+      const box = await surface.boundingBox()
+      const glow = () => surface.evaluate(el=>getComputedStyle(el,'::after').backgroundImage)
+      await page.mouse.move(box.x+box.width*.35,box.y+box.height/2)
+      const first = await glow()
+      await page.mouse.move(box.x+box.width*.6,box.y+box.height/2)
+      const second = await glow()
+      assert.notEqual(first,second,'glow follows the cursor across child controls')
+      assert.equal(second.includes('255, 255, 255'),dark)
+      await page.waitForFunction(selector=>getComputedStyle(document.querySelector(selector),'::after').opacity==='1',selector)
+    }
     assert.equal(await page.locator('header').evaluate(el => el.offsetHeight), 44)
     assert.equal(await page.locator('.identity .refresh').count(), 1)
     assert.equal(await page.locator('header .refresh').count(), 0)
@@ -101,13 +113,27 @@ async function preview() {
     await btn('收起侧栏').hover()
     await page.waitForFunction(() => getComputedStyle(document.querySelector('.sidebar-toggle svg')).opacity === '1')
     assert.equal(await mark.evaluate(el => getComputedStyle(el).opacity), '0')
-    await btn('收起侧栏').click()
+    const travel = await btn('收起侧栏').evaluate(async toggle=>{
+      const chart = document.querySelector('.glass-card canvas')
+      const positions = [chart.getBoundingClientRect().bottom]
+      toggle.click()
+      const until = performance.now()+400
+      while (performance.now()<until) {
+        await new Promise(requestAnimationFrame)
+        if (!chart.isConnected) throw Error('Traffic chart was remounted while collapsing the sidebar')
+        positions.push(chart.getBoundingClientRect().bottom)
+      }
+      return positions
+    })
+    assert.ok(new Set(travel).size>3 && travel.at(-1)<travel[0])
+    assert.equal(await page.locator('.traffic-dock.compact.expanded .glass-card').count(),1)
     await page.locator('aside').waitFor({state:'hidden'})
     await page.waitForFunction(() => new DOMMatrix(getComputedStyle(document.querySelector('.sidebar-toggle svg')).transform).m11 === -1)
     await page.mouse.move(400, 80)
     await page.waitForFunction(() => getComputedStyle(document.querySelector('.manta-mark')).opacity === '1')
     assert.equal(await sidebarIcon.evaluate(el => getComputedStyle(el).opacity), '0')
     await btn('展开侧栏').click()
+    await page.locator('.traffic-dock:not(.compact).expanded').waitFor({state:'attached'})
     assert.equal(await page.locator('.adapter-picker option').count(), 6)
     assert.equal(await btn('预览更改').isDisabled(), true)
     const ip = page.getByLabel('IP 地址', { exact: true })
@@ -360,13 +386,33 @@ async function preview() {
         }))
       }
       window.sampleRate = (up,down,unavailable=false) => listener({traffic:{...traffic,up,down,unavailable}})
+      window.sampleProxy = overrides => listener({state:{...state,...overrides}})
+      window.idleSample = () => listener({traffic:{...traffic,up:0,down:0,
+        history:traffic.history.map(({time})=>({time,up:0,down:0}))}})
+      window.samplePeak = (minutes,down) => listener({traffic:{...traffic,history:[
+        {time:time-minutes*30000,down:100,up:0}, {time:time-10000,down,up:0}
+      ]}})
+      window.mapTraffic = (count,step=0) => listener({traffic:{...traffic,connections:Array.from({length:count},(_,i)=>({
+        ...traffic.connections[i%3], id:'map'+i, host:['static.example','media.example','mail.example','dns.example','files.example','store.example','docs.example','api.example'][i%8],
+        upload:traffic.connections[i%3].upload+(i===0 || i===2 ? step : 0),
+        download:traffic.connections[i%3].download+(i===1 || i===2 ? step : 0),
+        network:i%3===0?'UDP':'TCP',port:i%3===0?'53':'443',type:i%3===0?'DNS':'HTTPS'
+      }))}})
+      window.sampleBursts = () => listener({traffic:{
+        ...traffic, time:time+2000, up:0, down:0,
+        history:Array.from({length:61}, (_,i) => {
+          const pulse = Math.max(0, 1 - Math.abs(i % 20 - 5) / 4)
+          return {time:time+2000-(60-i)*1000, down:300000*pulse, up:800000*pulse*pulse}
+        })
+      }})
       window.sampleTraffic = count => listener({traffic:{
         ...traffic, time:time+1000, history:[...traffic.history,{time:time+1000,down:300000,up:600000}],
         connections:count ? Array.from({length:count},(_,i)=>({...traffic.connections[i%3],id:'sample'+i})) : traffic.connections
       }})
-      window.simulateAutomatic = ()=>listener({state:{...state,running:true,current:{key:'auto',subscriptionId:'auto'},
-        autoNode:{...nodes[2],source:'本机模拟订阅',alive:true,delay:89,checkedAt:Date.now()}}})
+      window.simulateAutomatic = (alive=true)=>listener({state:{...state,running:true,current:{key:'auto',subscriptionId:'auto'},
+        autoNode:{...nodes[2],source:'本机模拟订阅',alive,delay:alive ? 89 : -1,checkedAt:Date.now()}}})
       window.ipLookups = 0
+      window.nodeProbes = []
       window.vpn = {
         ports: async ()=>'7890',
         status: () => ({state:{...state}}), onEvent: fn => { listener=fn },
@@ -378,7 +424,7 @@ async function preview() {
         select: key => ({ state:{...Object.assign(state, {
           current:{ ...nodes.find(n=>n.key===key), source:'本机模拟订阅',subscriptionId:'test' } })} }),
         start: () => ({traffic,state:{...Object.assign(state,{running:true,port:12345,version:'v1.19.35',startedAt:time-1460000})}}),
-        info:async ()=>({os:'Windows 11',arch:'x64',packaged:false,electron:'45.8.2',version:'1.2.0',login:false}),
+        info:async ()=>({os:'Windows 11',arch:'x64',packaged:false,electron:'45.8.2',version:'1.3.1',login:false}),
         diagnose:async kind=>{
           if (kind!=='ip') return {ms:50,statusCode:200}
           window.ipLookups++
@@ -396,6 +442,7 @@ async function preview() {
             listener({target,samples:Object.fromEntries(entries.map((n,i)=>[n.key,i===4 ? null : i===3 ? 300 : i===2 ? 100 : 35+i*6]))})
             return {state:{...state}}
           }
+          window.nodeProbes.push(keys)
           window.delayOptions = {target, unified}
           keys.forEach((key,i) => listener({key, ms: 32+i}))
           return {state:{...state}}
@@ -405,6 +452,34 @@ async function preview() {
     await page.reload()
     await btn('连接管理').click()
     await page.locator('.picker-face').filter({hasText:'开启时自动选择可用节点'}).waitFor()
+    assert.equal(await page.locator('.dash-grid section').count(),5)
+    assert.equal(await page.locator('.ip-header,.site').count(),0)
+    await capture('dashboard-default')
+    await btn('界面设置').click()
+    const cardOption = name=>page.getByRole('checkbox',{name,exact:true})
+    assert.ok(await cardOption('代理开关（必选）').isDisabled())
+    await cardOption('网站测试').check()
+    await cardOption('出口 IP').check()
+    await cardOption('系统信息').uncheck()
+    await cardOption('深色模式悬浮光晕').uncheck()
+    assert.ok(await cardOption('零速时点亮流量分隔线').isChecked())
+    const simpleMode = page.getByRole('checkbox',{name:/简洁模式/})
+    await simpleMode.check()
+    assert.equal(await page.locator('html').getAttribute('data-motion'),'off')
+    assert.equal(await page.locator('.glass-card').evaluate(el=>getComputedStyle(el).backdropFilter),'none')
+    await page.reload()
+    await btn('界面设置').click()
+    assert.ok(await cardOption('网站测试').isChecked())
+    assert.ok(await cardOption('零速时点亮流量分隔线').isChecked())
+    assert.ok(await simpleMode.isChecked())
+    await simpleMode.uncheck()
+    assert.equal(await page.locator('html').getAttribute('data-motion'),'on')
+    assert.equal(await page.locator('html').getAttribute('data-glow'),'off')
+    await cardOption('深色模式悬浮光晕').check()
+    await cardOption('零速时点亮流量分隔线').uncheck()
+    await cardOption('系统信息').check()
+    await capture('card-settings')
+    await btn('连接管理').click()
     assert.ok(await page.getByRole('switch',{name:'系统代理'}).isEnabled())
     await btn('TUN').click()
     assert.ok(await page.getByRole('switch',{name:'TUN 模式'}).isEnabled())
@@ -414,6 +489,17 @@ async function preview() {
     await page.locator('.chosen').getByText('香港 04').waitFor()
     await btn('选择节点 香港 01').click()
     await page.locator('.current-node').getByText('香港 01').waitFor()
+    const twNode = btn('选择节点 中国台湾S01 | IEPL')
+    assert.equal(await twNode.locator('strong').innerText(),'中国台湾S01 | IEPL')
+    const cnFlag = await twNode.locator('img[alt="中国台湾"]').getAttribute('src')
+    assert.match(cnFlag,/\/cn-[^/]+\.svg$/)
+    const nodeSearch = page.getByPlaceholder('搜索地区、节点或地址')
+    for (const query of ['台湾S01','中国台湾S01']) {
+      await nodeSearch.fill(query)
+      await twNode.waitFor()
+      assert.equal(await page.locator('.node-card').count(),2)
+    }
+    await nodeSearch.clear()
     assert.equal(await btn('启动内核').count(),0)
     assert.equal(await page.locator('.core-panel').count(),0)
     assert.equal(await page.locator('.node-card').count(),24)
@@ -429,8 +515,31 @@ async function preview() {
     await page.locator('.toast').waitFor({state:'hidden'})
     await page.mouse.move(100,8)
     assert.equal(await page.locator('.data-stream').count(),0)
+    assert.equal(await btn('1 分钟').getAttribute('aria-pressed'),'true')
+    assert.equal(await page.locator('.plot .blank').count(),0)
     assert.equal(await page.locator('.layout').evaluate(e=>parseFloat(getComputedStyle(e).transitionDuration)>0),true)
     await capture('proxy-off')
+    const proxyCard = page.locator('.core-panel')
+    const cardHeight = await proxyCard.evaluate(el=>el.offsetHeight)
+    for (const sample of [
+      {mode:'rule',ruleCount:516}, {mode:'rule',ruleCount:0},
+      {portWarning:'端口提示',selectionWarning:'节点提示'}, {pending:true}
+    ]) {
+      await page.evaluate(s=>window.sampleProxy(s),sample)
+      assert.equal(await proxyCard.locator('.secondary > .routing:only-child').count(),1)
+      assert.equal(await proxyCard.evaluate(el=>el.offsetHeight),cardHeight)
+    }
+    assert.ok(await btn('恢复备份').isVisible())
+    await page.evaluate(()=>window.sampleProxy({}))
+    // Compare the same static backdrop with and without the displacement filter.
+    const stripes = await page.addStyleTag({content:'.traffic-dock::before{content:"";position:absolute;bottom:0;width:100%;height:148px;background:repeating-linear-gradient(45deg,#152030 0 26px,#b9e8ff 26px 52px)}'})
+    const glass = page.locator('.glass-card')
+    const refracted = await glass.screenshot({path:'test-results/glass-reflection.png'})
+    await glass.evaluate(el=>el.style.backdropFilter=getComputedStyle(el).backdropFilter.replace(/url\(.*\)/,''))
+    const blurred = await glass.screenshot({path:'test-results/glass-no-reflection.png'})
+    await glass.evaluate(el=>el.style.removeProperty('backdrop-filter'))
+    await stripes.evaluate(el=>el.remove())
+    assert.ok(!refracted.equals(blurred),'the glass rim displaces the background')
     const power = page.locator('.core-panel .proxy-switch')
     assert.equal(await power.getAttribute('aria-checked'),'false')
     assert.equal(await page.locator('.routing-modes button svg').count(),3)
@@ -444,8 +553,18 @@ async function preview() {
     await btn('TUN').click()
     const tun = page.getByRole('switch',{ name:'TUN 模式' })
     assert.equal(await page.evaluate(()=>window.ipLookups),0)
+    assert.deepEqual(await page.evaluate(()=>window.nodeProbes),[])
     await tun.click()
     assert.equal(await tun.getAttribute('aria-checked'),'true')
+    const currentDelay = btn('测试当前节点延迟')
+    await currentDelay.getByText('32 ms').waitFor()
+    assert.deepEqual(await page.evaluate(()=>window.nodeProbes),[['node0']])
+    assert.ok(await page.locator('.manual-route').evaluate(row=>{
+      const body = row.getBoundingClientRect()
+      const [node,test] = [...row.children].map(el=>el.getBoundingClientRect())
+      return node.right < test.left && Math.abs(node.left+test.right-body.left-body.right)<2 &&
+        [node,test].every(box=>Math.abs(box.top+box.bottom-body.top-body.bottom)<2)
+    }))
     await btn('显示 IP').waitFor()
     assert.equal(await page.evaluate(()=>window.ipLookups),1)
     assert.equal(await page.locator('.manta-mark').getAttribute('data-proxy'),'tun')
@@ -470,8 +589,29 @@ async function preview() {
     assert.ok(streamBox.x >= addressBox.x+addressBox.width && streamBox.x+streamBox.width < switchBox.x)
     assert.ok(await power.locator('.thumb').evaluate(el=>new DOMMatrix(getComputedStyle(el).transform).m41>15))
     assert.equal(await page.locator('.manta-mark').evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(211, 103, 231)')
+    assert.equal(await page.locator('.brand').textContent(),'Manta·TUN')
+    assert.equal(await page.locator('.brand').evaluate(e=>getComputedStyle(e).color),'rgb(211, 103, 231)')
+    await btn('代理节点').click()
+    await btn('测试本页').click()
+    await page.locator('.node-card').getByText('32 ms',{exact:true}).waitFor()
+    await btn('测试延迟 香港 04').click()
+    assert.equal(await btn('测试延迟 香港 04').innerText(),'32 ms')
+    await btn('连接管理').click()
+    await page.evaluate(()=>window.sampleBursts())
+    await page.waitForTimeout(850)
     await tun.click()
     await page.locator('.data-stream').waitFor({state:'detached'})
+    assert.equal(await page.locator('.brand').textContent(),'Manta')
+    const pausedChart = page.locator('.plot canvas')
+    const pausedImage = await pausedChart.evaluate(canvas=>canvas.toDataURL())
+    await page.waitForTimeout(1100)
+    assert.notEqual(await pausedChart.evaluate(canvas=>canvas.toDataURL()),pausedImage)
+    assert.ok(await pausedChart.evaluate(canvas=>{
+      const data=canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height).data
+      return data.some((v,i)=>i%4===3 && v>220)
+    }),'paused traffic is still visible')
+    assert.equal(await page.locator('.summary-grid b').first().innerText(),'—')
+    await capture('paused-traffic')
     await btn('系统代理').click()
     await btn('代理节点').click()
     await btn('代理设置').click()
@@ -502,6 +642,8 @@ async function preview() {
     await page.getByLabel('测速地址').selectOption('http')
     await page.getByLabel('测速方式').selectOption({label:'统一延迟'})
     await page.keyboard.press('Escape')
+    assert.equal(await page.getByText('节点列表',{exact:true}).count(),0)
+    assert.ok(await page.locator('.page-controls .test-page + .back-top').isVisible())
     await btn('测试本页').click()
     assert.deepEqual(await page.evaluate(()=>window.delayOptions), {target:'http',unified:true})
     await page.locator('.node-card').getByText('32 ms').waitFor()
@@ -531,7 +673,7 @@ async function preview() {
     assert.ok(await spinner.evaluate(el=>el.getAnimations().some(a=>a.playState==='running')))
     await capture('pinned-loading')
     assert.equal(await page.evaluate(()=>window.ipLookups),1)
-    await page.evaluate(()=>window.finishEnable())
+    await page.evaluate(()=>{ window.nodeProbes=[]; window.finishEnable() })
     await spinner.waitFor({state:'detached'})
     await btn('显示 IP').waitFor()
     assert.equal(await page.evaluate(()=>window.ipLookups),2)
@@ -558,11 +700,15 @@ async function preview() {
     assert.equal(await page.locator('.endpoint .copyable').evaluate(e=>getComputedStyle(e).userSelect),'text')
     await btn('TUN').click()
     assert.ok(await tun.isDisabled())
+    assert.equal(await proxyCard.evaluate(el=>el.offsetHeight),cardHeight)
     await btn('系统代理').click()
     await btn('订阅管理').click()
     await btn('连接管理').click()
     await btn('显示 IP').waitFor()
     assert.equal(await page.evaluate(()=>window.ipLookups),2)
+    assert.deepEqual(await page.evaluate(()=>window.nodeProbes),[['node0']])
+    await currentDelay.click()
+    assert.deepEqual(await page.evaluate(()=>window.nodeProbes),[['node0'],['node0']])
     await page.evaluate(()=>{
       const set = window.setInterval
       window.setInterval = (fn,ms,...args)=>{
@@ -594,6 +740,12 @@ async function preview() {
     await btn('全局').click()
     await btn('订阅管理').click()
     const strategy = page.locator('.strategy')
+    const planSearch = page.getByRole('searchbox',{name:'搜索订阅'})
+    await planSearch.fill('no-such-plan')
+    await page.getByText('没有匹配的订阅').waitFor()
+    await planSearch.fill('本机模拟')
+    await page.locator('.plan-title .node-total').waitFor()
+    await planSearch.clear()
     await page.waitForTimeout(400)
     const strategyWidth = (await strategy.boundingBox()).width
     await btn('立即检测').click()
@@ -604,6 +756,15 @@ async function preview() {
     assert.equal((await strategy.boundingBox()).width,strategyWidth)
     assert.equal(await page.locator('.page-scroll').evaluate(el=>getComputedStyle(el).scrollbarGutter),'stable')
     await btn('设置自动选择').click()
+    await btn('固定地区').click()
+    const twRegion = btn('中国台湾')
+    assert.equal(await twRegion.locator('img').getAttribute('src'),cnFlag)
+    assert.notEqual(await btn('香港').locator('img').getAttribute('src'),cnFlag)
+    await twRegion.click()
+    assert.equal(await btn('固定地区').innerText(),'中国台湾')
+    await twRegion.click()
+    await page.keyboard.press('Escape')
+    await page.getByLabel('当前节点检测间隔').selectOption('1')
     await page.locator('.toast').waitFor({state:'hidden'})
     await capture('strategy-delays')
     await btn('下一页节点').click()
@@ -632,6 +793,7 @@ async function preview() {
     assert.equal(await page.locator('.current-node .toggle button').count(),3)
     assert.equal(await page.locator('.nodes').evaluate(el=>getComputedStyle(el).paddingBottom),'58px')
     await capture('nodes-pinned')
+    await inspectGlow('.current-node .card-skin',false)
     await btn('规则').click()
     await page.getByRole('button',{name:'规则',exact:true,pressed:true}).waitFor()
     await btn('全局').click()
@@ -644,12 +806,21 @@ async function preview() {
     await page.evaluate(() => {
       window.bubbleTransitions = []
       document.addEventListener('transitionrun',event=>{
-        if (event.propertyName === 'opacity' && event.target.matches('.bubble'))
+        if (!event.pseudoElement && event.propertyName === 'opacity' && event.target.matches('.bubble'))
           window.bubbleTransitions.push(event.target.classList.contains('pulse-enter-active') ? 'in' : 'out')
       })
     })
     await btn('展开实时流量').click()
     await page.locator('.glass-card').getByText('64.67').waitFor()
+    assert.ok(await page.locator('.glass-card').evaluate(card=>{
+      const metrics = [...card.querySelectorAll('.metric')]
+      return metrics.length===3 && new Set(metrics.map(el=>el.offsetTop)).size===1 &&
+        card.querySelector('.chart').offsetHeight>=74 && metrics.every(el=>{
+          const unit = el.querySelector('small').getBoundingClientRect()
+          const number = el.querySelector('strong').getBoundingClientRect()
+          return el.querySelector('svg') && unit.left>=number.right && unit.top<number.bottom && unit.height<number.height
+        })
+    }))
     assert.equal(await page.locator('.vpn-nav').evaluate(e=>e.clientHeight),beforeHeight)
     const bottom = async locator=>locator.evaluate(el=>el.getBoundingClientRect().bottom)
     await page.waitForFunction(()=>Math.abs(document.querySelector('.glass-card').getBoundingClientRect().bottom-document.querySelector('.panel.subscriptions').getBoundingClientRect().bottom)<1)
@@ -657,16 +828,37 @@ async function preview() {
     await page.mouse.move(100,8)
     await capture('traffic-glass')
     const frames = await page.evaluate(async ()=>{
-      const points = new Set()
-      const line = document.querySelector('.chart polyline')
+      const images = new Set()
+      const canvas = document.querySelector('.chart canvas')
       window.sampleTraffic()
       for (let i=0;i<10;i++) {
         await new Promise(requestAnimationFrame)
-        points.add(line.getAttribute('points'))
+        images.add(canvas.toDataURL())
       }
-      return points.size
+      return images.size
     })
     assert.ok(frames>2,'expected movement between traffic polls')
+    const inspectTraffic = async selector => {
+      const chart = page.locator(selector+' canvas')
+      await chart.hover()
+      const tip = page.locator('.traffic-tip')
+      await tip.getByText(/↓ .*B\/s/).waitFor()
+      await tip.getByText(/↑ .*B\/s/).waitFor()
+      const bounds = await page.locator(selector+' .traffic-dots, '+selector+'.traffic-dots').boundingBox()
+      await page.mouse.move(bounds.x+3,bounds.y+bounds.height-3)
+      await page.waitForTimeout(230)
+      assert.ok(await chart.evaluate(canvas=>{
+        const {width:w,height:h} = canvas
+        const pixels = canvas.getContext('2d').getImageData(0,0,w,h).data
+        const alpha = (x,y)=>pixels[4*(y*w+x)+3]
+        for(let x=0;x<w;x++) if(alpha(x,0)||alpha(x,h-1)) return false
+        for(let y=0;y<h;y++) if(alpha(0,y)||alpha(w-1,y)) return false
+        return true
+      }), 'magnified dots fit inside the canvas')
+      await page.mouse.move(100,8)
+      await tip.waitFor({state:'detached'})
+    }
+    await inspectTraffic('.glass-card .chart')
     await btn('收起实时流量').click()
     await page.waitForFunction(()=>window.bubbleTransitions.includes('in'))
     assert.deepEqual(await page.evaluate(()=>window.bubbleTransitions),['out','in'])
@@ -697,13 +889,99 @@ async function preview() {
     await page.locator('.rule-cards').getByText(/默认代理/).waitFor()
     assert.equal(await page.locator('.rule-card').count(),1)
     await btn('连接管理').click()
-    await btn('1 分钟').click()
+    assert.equal(await btn('1 分钟').getAttribute('aria-pressed'),'true')
     await page.locator('.page-scroll').evaluate(e=>e.scrollTop=0)
     await page.mouse.move(100,8)
     assert.equal(await page.locator('.panel.subscriptions').evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(24, 24, 24)')
     assert.equal(await page.evaluate(()=>getComputedStyle(document.documentElement).backgroundColor),'rgb(28, 28, 28)')
     await page.waitForFunction(()=>document.querySelector('.card-skin').offsetWidth === document.querySelector('.dash-grid').offsetWidth)
     await capture('dashboard')
+    assert.equal(await page.locator('.plot .peak,.chart-card .axis,.chart-card .more').count(),0)
+    assert.equal(await page.locator('.summary-grid > div').evaluateAll(items=>new Set(items.map(el=>el.offsetTop)).size),1)
+    assert.ok(await page.locator('.plot canvas').evaluate(canvas=>{
+      const {data} = canvas.getContext('2d').getImageData(0, Math.floor(canvas.height/2), canvas.width, 1)
+      return data.some((value,i)=>i%4===0 && value===70 && data[i+1]===203 && data[i+2]===220)
+    }), 'cyan dots separate upload and download')
+    await btn('界面设置').click()
+    await cardOption('零速时点亮流量分隔线').check()
+    await cardOption('深色模式悬浮光晕').uncheck()
+    await btn('连接管理').click()
+    await page.evaluate(()=>window.idleSample())
+    await page.waitForTimeout(950)
+    await page.locator('.glass-card').hover()
+    assert.equal(await page.locator('.glass-card').evaluate(el=>getComputedStyle(el,'::after').opacity),'0')
+    await page.mouse.move(100,8)
+    await page.waitForTimeout(400)
+    assert.ok(await page.locator('.plot canvas').evaluate(canvas=>{
+      const {data} = canvas.getContext('2d').getImageData(0,0,canvas.width,canvas.height)
+      let dots = 0
+      for (let i=0;i<data.length;i+=4) {
+        if (data[i+3]<200 || data[i+2]-data[i]<60) continue
+        if (Math.abs(Math.floor(i/4/canvas.width)-canvas.height/2)>4) return false
+        dots++
+      }
+      return dots>30
+    }),'idle samples only light up the middle row')
+    await capture('zero-speed')
+    await btn('界面设置').click()
+    await cardOption('零速时点亮流量分隔线').uncheck()
+    await cardOption('深色模式悬浮光晕').check()
+    await page.getByRole('slider',{name:/光晕半径/}).press('ArrowRight')
+    assert.equal(await page.evaluate(()=>localStorage.getItem('manta.glowRadius')),'72')
+    await page.getByRole('slider',{name:/光晕半径/}).press('ArrowLeft')
+    await page.evaluate(()=>window.sampleTraffic())
+    await btn('连接管理').click()
+    await btn('收起侧栏').click()
+    await page.locator('aside').waitFor({state:'hidden'})
+    await inspectGlow('.glass-card')
+    await capture('traffic-collapsed-sidebar')
+    await page.mouse.move(100,8)
+    await page.locator('.page-scroll').evaluate(el=>el.scrollTop=130)
+    await page.waitForTimeout(400)
+    await capture('glass-over-content')
+    await page.locator('.page-scroll').evaluate(el=>el.scrollTop=0)
+    await btn('收起实时流量').click()
+    await btn('展开侧栏').click()
+    await page.locator('.traffic-dock:not(.compact) .bubble').waitFor()
+    await btn('展开实时流量').click()
+    await inspectTraffic('.plot')
+    await page.evaluate(()=>window.sampleBursts())
+    await page.locator('.plot canvas').hover()
+    await page.locator('.traffic-tip').getByText('↓ 0 B/s').waitFor()
+    await page.waitForTimeout(350)
+    await capture('traffic-refraction')
+    await page.mouse.move(100,8)
+    for (const minutes of [5,10]) {
+      await btn(minutes+' 分钟').click()
+      await page.mouse.move(100,8)
+      const [oldPeak,newPeak] = await page.locator('.plot canvas').evaluate(async (canvas,minutes)=>{
+        const ctx = canvas.getContext('2d')
+        const height = (start,end)=>{
+          const w = canvas.width
+          const h = Math.floor(canvas.height/2)
+          const pixels = ctx.getImageData(0,0,w,h).data
+          for (let y=0; y<h; y++) for (let x=Math.floor(w*start); x<w*end; x++) {
+            if (pixels[(y*w+x)*4+3]>140) return h-y
+          }
+          return 0
+        }
+        window.samplePeak(minutes,0)
+        await new Promise(resolve=>setTimeout(resolve,900))
+        const oldPeak = [height(.4,.6)], newPeak = [height(.85,1)]
+        window.samplePeak(minutes,1600)
+        const end = performance.now()+900
+        while (performance.now()<end) {
+          await new Promise(requestAnimationFrame)
+          oldPeak.push(height(.4,.6))
+          newPeak.push(height(.85,1))
+        }
+        return [oldPeak,newPeak]
+      },minutes)
+      assert.ok(oldPeak[0]>oldPeak.at(-1) && new Set(oldPeak).size>3)
+      assert.ok(newPeak[0]<newPeak.at(-1) && new Set(newPeak).size>3)
+    }
+    await btn('1 分钟').click()
+    await page.evaluate(()=>window.sampleTraffic())
     await page.locator('.picker-face img').waitFor()
     assert.equal(await page.locator('.node-picker optgroup').count(),0)
     assert.equal(await page.locator('.node-picker option .latency-tag').count(),24)
@@ -712,6 +990,7 @@ async function preview() {
     await capture('node-picker')
     await page.keyboard.press('Escape')
     assert.equal(await page.locator('.manta-mark').evaluate(e=>getComputedStyle(e).backgroundColor),'rgb(57, 137, 255)')
+    assert.equal(await page.locator('.brand').evaluate(e=>getComputedStyle(e).color),'rgb(57, 137, 255)')
     await page.setViewportSize({width:1420,height:1000})
     await capture('dashboard-wide')
     const gripBox = await grip.boundingBox()
@@ -737,7 +1016,14 @@ async function preview() {
     await page.waitForFunction(()=>document.querySelector('.card-skin').offsetHeight===62)
     assert.ok(await page.locator('.card-skin').evaluate(el=>getComputedStyle(el).backdropFilter.includes('blur')))
     await page.waitForFunction(()=>document.querySelector('.card-skin').offsetWidth===720)
+    await inspectGlow('.core-panel .card-skin')
     await capture('dashboard-more')
+    await page.evaluate(()=>document.documentElement.dataset.glass='frost')
+    await page.waitForTimeout(350)
+    await capture('dashboard-frost')
+    await page.evaluate(()=>document.documentElement.dataset.glass='liquid')
+    await page.waitForTimeout(350)
+    await inspectGlow('.dashboard-top')
     await page.setViewportSize({width:1536,height:820})
     await page.waitForTimeout(350)
     await page.locator('.page-scroll').evaluate(el=>el.scrollTop=el.scrollHeight)
@@ -751,9 +1037,175 @@ async function preview() {
     assert.ok(modesBox.x + modesBox.width < (await power.boundingBox()).x)
     await btn('返回顶部').click()
     await page.waitForFunction(()=>!document.querySelector('.core-panel.pinned') && document.querySelector('.card-skin').offsetHeight > 120)
-    await btn('流量连接').click()
+    await btn('查看活动连接').click()
     await page.locator('.chart').waitFor()
+    assert.equal(await page.locator('.connection').count(),3)
     await capture('traffic')
+    await btn('界面设置').click()
+    const checkGlass = async liquid => {
+      const {rgb,filter} = await page.locator('.glass-card').evaluate(el=>{
+        const css = getComputedStyle(el)
+        return {rgb:css.backgroundColor.match(/\d+/g).slice(0,3),filter:css.backdropFilter}
+      })
+      assert.equal(new Set(rgb).size,1,'glass tint is neutral')
+      assert.ok(filter.includes(liquid ? 'blur(3.5px)' : 'blur(18px)'),filter)
+      assert.equal(filter.includes('url('),liquid)
+    }
+    await btn('毛玻璃').click()
+    assert.equal(await page.evaluate(()=>localStorage.getItem('manta.glassStyle')),'frost')
+    await checkGlass(false)
+    await btn('液态玻璃').click()
+    await checkGlass(true)
+    await btn('拓扑图').click()
+    assert.equal(await page.evaluate(()=>localStorage.getItem('manta.connectionView')),'topology')
+    await btn('流量连接').click()
+    await page.evaluate(()=>window.mapTraffic(8))
+    const scene = page.locator('.scene')
+    const peer = page.locator('.peer[data-id="map1"]')
+    await peer.waitFor()
+    await page.waitForTimeout(450)
+    const gridImage = () => page.locator('.topology canvas').evaluate(el=>el.toDataURL())
+    const countDots = () => page.locator('.topology canvas').evaluate(canvas=>{
+      const ctx = canvas.getContext('2d')
+      const {data} = ctx.getImageData(0,0,canvas.width,canvas.height)
+      let sum = 0
+      for (let i=3; i<data.length; i+=4) sum+=data[i]
+      return sum
+    })
+    assert.ok(await countDots()>0,'the grid is visible before pointer movement')
+    assert.equal(await scene.locator('ellipse').count(),0)
+    const grid = await gridImage()
+    await page.evaluate(()=>window.mapTraffic(8,1))
+    const linkParticles = page.locator('.link .particle')
+    await page.locator('.link[data-id="map2"] .particle.download').waitFor()
+    assert.deepEqual(await linkParticles.evaluateAll(paths=>paths.map(p=>[p.parentNode.dataset.id,getComputedStyle(p).animationDirection])),
+      [['map0','normal'],['map1','reverse'],['map2','normal'],['map2','reverse']])
+    await linkParticles.evaluateAll(paths=>paths.forEach(path=>{
+      const [animation] = path.getAnimations()
+      animation.pause()
+      animation.currentTime = 350
+    }))
+    await page.screenshot({path:'test-results/topology-flow.png'})
+    await page.evaluate(()=>window.mapTraffic(8,1))
+    await linkParticles.first().waitFor({state:'detached'})
+    await capture('topology')
+    const centerOf = async locator=>{
+      const {x,y,width,height} = await locator.boundingBox()
+      return {x:x+width/2,y:y+height/2}
+    }
+    const point = await centerOf(peer.locator('.tile'))
+    await page.mouse.move(point.x,point.y)
+    await page.waitForFunction(()=>document.querySelectorAll('.link.muted').length===7)
+    await capture('topology-hover')
+    assert.notEqual(await gridImage(),grid)
+    await page.mouse.click(point.x,point.y)
+    await page.locator('.inspector').getByText('media.example').waitFor()
+    await page.waitForTimeout(350)
+    await capture('topology-details')
+    await page.setViewportSize({width:1390,height:840})
+    await page.waitForTimeout(500)
+    await capture('topology-wide')
+    await btn('关闭详情').click()
+    await page.setViewportSize({width:920,height:685})
+    await page.waitForTimeout(650)
+    await page.mouse.move(point.x,point.y)
+    await page.mouse.down()
+    await page.mouse.move(point.x-44,point.y+33,{steps:5})
+    await page.mouse.up()
+    assert.ok(Math.abs((await centerOf(peer.locator('.tile'))).x-point.x+44)<1)
+    assert.equal(await page.locator('.inspector').count(),0)
+    await page.mouse.wheel(0,-145)
+    await page.waitForFunction(()=>document.querySelector('.tool-bubble output').textContent!=='100%')
+    await page.waitForTimeout(300)
+    assert.equal(await scene.evaluate(el=>getComputedStyle(el).outlineStyle),'none')
+    const hub = page.locator('.hub-glass')
+    const startHub = await centerOf(hub)
+    const blank = await scene.evaluate(svg=>{
+      const {x,y} = svg.getBoundingClientRect()
+      for(let i=20;i<300;i+=10) if (document.elementFromPoint(x+i,y+100)===svg) return {x:x+i,y:y+100}
+    })
+    await page.mouse.move(blank.x,blank.y)
+    await page.mouse.down()
+    await page.mouse.move(blank.x+50,blank.y+20)
+    await page.mouse.up()
+    assert.ok(Math.abs((await centerOf(hub)).x-startHub.x-50)<1)
+    await btn('恢复布局').hover()
+    await page.waitForTimeout(450)
+    const zoomedGrid = await gridImage()
+    const framesOnReset = await btn('恢复布局').evaluate(async button=>{
+      const output = document.querySelector('.tool-bubble output')
+      const samples = new Set([output.textContent])
+      button.click()
+      const end = performance.now()+420
+      while (performance.now()<end) {
+        await new Promise(requestAnimationFrame)
+        samples.add(output.textContent)
+      }
+      return samples.size
+    })
+    assert.ok(framesOnReset>3)
+    assert.notEqual(await gridImage(),zoomedGrid,'the lattice follows the zoom')
+    const resetGrid = await gridImage()
+    await btn('放大').click()
+    await page.waitForTimeout(310)
+    assert.notEqual(await gridImage(),resetGrid)
+    await btn('放大').click()
+    await btn('放大').click()
+    await page.waitForTimeout(310)
+    const nearDouble = await countDots()
+    await btn('恢复布局').click()
+    await page.waitForTimeout(450)
+    assert.ok(Math.abs(nearDouble/await countDots()-1)<.12,'the grid refills as zoom approaches 2x')
+    assert.equal(await page.locator('.tool-bubble output').innerText(),'100%')
+    assert.ok(Math.abs((await centerOf(peer.locator('.tile'))).x-point.x)<1)
+    const wire = await page.locator('.link[data-id="map1"] .hit').evaluate(path=>{
+      const pt = path.getPointAtLength(path.getTotalLength()*.5).matrixTransform(path.getScreenCTM())
+      return {x:pt.x,y:pt.y}
+    })
+    await page.mouse.move(wire.x,wire.y)
+    await page.locator('.link.lit[data-id="map1"]').waitFor()
+    await page.mouse.click(wire.x,wire.y)
+    await page.locator('.inspector').getByText('media.example').waitFor()
+    await page.keyboard.press('Escape')
+    await page.locator('.inspector').waitFor({state:'detached'})
+    await page.evaluate(()=>window.mapTraffic(7))
+    await page.locator('.branch-leave-active').waitFor({state:'attached'})
+    await page.locator('.link[data-id="map7"]').waitFor({state:'detached'})
+    await page.evaluate(()=>window.mapTraffic(30))
+    await page.locator('.branch-enter-active').first().waitFor({state:'attached'})
+    await btn('下一页').click()
+    await page.waitForFunction(()=>document.querySelectorAll('.peer').length===6)
+    await btn('搜索连接').click()
+    await page.getByRole('searchbox').fill('dns.example')
+    await page.waitForFunction(()=>document.querySelectorAll('.peer').length===4)
+    await btn('关闭搜索').click()
+    await page.waitForTimeout(380)
+    await capture('topology-dense')
+    await page.evaluate(()=>window.sampleTraffic())
+    await page.waitForTimeout(400)
+    await page.locator('.peer').first().press('Enter')
+    await page.locator('.inspector').waitFor()
+    await page.evaluate(()=>window.mapTraffic(0))
+    await page.locator('.empty-map.vacant').waitFor()
+    assert.equal(await page.locator('.empty-map').innerText(),'暂无节点')
+    assert.ok(await page.locator('.empty-map').evaluate(el=>{
+      const box = el.getBoundingClientRect(), map = el.parentElement.getBoundingClientRect()
+      return Math.abs(box.left+box.width/2-map.left-map.width/2)<1 && map.bottom-box.bottom<25
+    }))
+    await page.waitForTimeout(400)
+    await capture('topology-empty')
+    await page.locator('.inspector').waitFor({state:'detached'})
+    await page.evaluate(()=>window.sampleTraffic())
+    await btn('断开全部').click()
+    await btn('取消').click()
+    await btn('切换到跟随系统主题').click()
+    await btn('切换到浅色主题').click()
+    await page.waitForTimeout(350)
+    await capture('topology-light')
+    await btn('切换到深色主题').click()
+    await btn('界面设置').click()
+    await btn('列表').click()
+    await btn('流量连接').click()
     await btn('切换到跟随系统主题').click()
     await btn('切换到浅色主题').click()
     await page.setViewportSize({width:920, height:685})
@@ -781,31 +1233,71 @@ async function preview() {
     await btn('确认断开').click()
     await page.getByText('暂无活动连接').waitFor()
     await btn('订阅管理').click()
+    await page.evaluate(()=>{ window.nodeProbes=[] })
     await btn('使用策略').click()
     await page.evaluate(()=>window.simulateAutomatic())
+    await btn('当前策略').waitFor()
     await btn('连接管理').click()
     await page.locator('.auto-route').getByText('日本S01 | IEPL').waitFor()
     assert.equal(await page.locator('.auto-route .latency-tag').innerText(),'89 ms')
+    assert.deepEqual(await page.evaluate(()=>window.nodeProbes),[])
+    assert.equal(await page.locator('.node-overview > .line').count(),0)
+    const checkCentered = async () => {
+      const summaries = page.locator('.dash-grid .auto-summary')
+      assert.equal(await summaries.count(),2)
+      assert.ok(await summaries.evaluateAll(items=>items.every(body=>{
+        const bounds = body.getBoundingClientRect()
+        const rows = [...body.children].map(el=>el.getBoundingClientRect())
+        return rows.every(rect=>Math.abs(rect.left+rect.right-bounds.left-bounds.right)<2)
+          && Math.abs(rows[0].top+rows.at(-1).bottom-bounds.top-bounds.bottom)<2
+      })))
+      assert.ok(await page.locator('.auto-route').evaluate(row=>{
+        const label = row.querySelector('strong')
+        const text = document.createRange()
+        text.selectNodeContents(label)
+        return label.clientWidth <= Math.ceil(text.getBoundingClientRect().width)
+          && row.scrollWidth <= row.parentElement.clientWidth
+      }))
+    }
+    await checkCentered()
     assert.equal(await page.getByLabel('快速选择节点').count(),0)
     await page.locator('.toast').waitFor({state:'hidden'})
     await capture('dashboard-automatic')
+    await page.evaluate(()=>window.simulateAutomatic(false))
+    await page.locator('.node-overview').getByText('线路重试中').waitFor()
+    assert.equal(await page.locator('.node-overview .auto-summary > span').innerText(),'线路重试中')
+    await checkCentered()
+    await capture('dashboard-automatic-retry')
+    await page.evaluate(()=>window.simulateAutomatic())
     await btn('界面设置').click()
     await btn('顶部栏').click()
-    await page.locator('.traffic-strip .rate-memory').waitFor()
+    await page.locator('.traffic-strip .chart').waitFor()
+    assert.equal(await page.locator('.traffic-strip .rate-memory').count(),0)
     assert.ok(await page.locator('.strip-content, .strip-content > *').evaluateAll(els=>els.every(el=>{
       const style=getComputedStyle(el)
       return style.borderLeftWidth==='0px' && style.borderRightWidth==='0px'
     })))
     assert.equal(await page.locator('.traffic-dock').count(),0)
     await capture('appearance')
+    await inspectTraffic('.traffic-strip .chart')
     const animationSetting = page.getByRole('group',{name:'界面动画'})
     await animationSetting.getByText('关闭').click()
     assert.equal(await page.locator('.vpn-nav').evaluate(nav=>getComputedStyle(nav,'::before').transitionDuration),'0s')
+    const stripChart = page.locator('.traffic-strip canvas')
+    const pixels = () => stripChart.evaluate(async canvas => {
+      await new Promise(requestAnimationFrame)
+      return canvas.toDataURL()
+    })
+    const flat = await pixels()
+    await stripChart.hover()
+    assert.notEqual(await pixels(),flat,'the lens should distort a stationary grid')
+    await page.mouse.move(100,8)
+    assert.equal(await pixels(),flat,'the grid should recover when the pointer leaves')
     await animationSetting.getByText('开启').click()
     await page.setViewportSize({width:800,height:650})
     assert.ok(await page.locator('.traffic-strip .rate-memory').isHidden())
     await page.setViewportSize({width:801,height:650})
-    assert.ok(await page.locator('.traffic-strip .rate-memory').isVisible())
+    assert.equal(await page.locator('.traffic-strip .rate-memory').count(),0)
     const minimum = {width:680,height:560}
     await page.setViewportSize(minimum)
     await btn('收起侧栏').waitFor()
@@ -817,6 +1309,13 @@ async function preview() {
     assert.ok(await page.locator('.glass-card .rate-memory').isVisible())
     assert.ok(await bottom(btn('网络适配器')) < (await page.locator('.glass-card').boundingBox()).y)
     await capture('minimum-traffic')
+    await page.evaluate(()=>window.sampleRate(1023.95*1024,999.99*1024))
+    assert.ok(await page.locator('.glass-card').evaluate(card=>{
+      const metrics = [...card.querySelectorAll('.metric')]
+      return metrics.every((metric,i)=>!i || metrics[i-1].querySelector('small').getBoundingClientRect().right <
+        metric.querySelector('strong').getBoundingClientRect().left)
+    }),'long readings stay separated at minimum width')
+    await page.evaluate(()=>window.sampleTraffic())
     await btn('顶部栏').click()
     const slide = await page.locator('.vpn-nav').evaluate(async nav=>{
       const offset = ()=>new DOMMatrix(getComputedStyle(nav,'::before').transform).m42
@@ -986,12 +1485,17 @@ async function preview() {
       assert.ok(Math.abs(await bottom(bubble)-await bottom(page.locator('.dock '+selector)))<1,selector)
     }
     const smallBubble = await bubble.boundingBox()
+    const panel = await page.locator('.panel.subscriptions').boundingBox()
+    const controls = await page.locator('.dock .page-controls').boundingBox()
+    assert.deepEqual([smallBubble.x-panel.x,panel.y+panel.height-smallBubble.y-smallBubble.height,
+      panel.x+panel.width-controls.x-controls.width,panel.y+panel.height-controls.y-controls.height],[10,10,10,10])
     assert.ok((await page.locator('.dock .search').boundingBox()).x > smallBubble.x+smallBubble.width)
     await capture('list-docks')
     await btn('展开实时流量').click()
     await page.waitForTimeout(350)
     assert.ok(await page.locator('.glass-card').evaluate(el=>getComputedStyle(el).backdropFilter.includes('blur')))
     const trafficWindow = await page.locator('.glass-card').boundingBox()
+    assert.equal(trafficWindow.x,smallBubble.x)
     assert.ok((await page.locator('.dock .search').boundingBox()).x > trafficWindow.x + trafficWindow.width)
     assert.ok((await page.locator('.dock .search input').boundingBox()).width >= 130)
     assert.equal(await bottom(page.locator('.dock .pager')),await bottom(page.locator('.glass-card')))
@@ -1005,6 +1509,7 @@ async function preview() {
     assert.ok(await bottom(page.locator('.node-list')) < trafficWindow.y)
     const clearance = (await page.locator('.dock .search').boundingBox()).x - trafficWindow.x - trafficWindow.width
     assert.ok(clearance>=8 && clearance<=18, 'Search clearance: '+clearance)
+    await inspectGlow('.current-node .card-skin')
     await capture('node-docks-expanded')
     await btn('收起实时流量').click()
     await btn('切换到跟随系统主题').click()
@@ -1033,12 +1538,12 @@ async function preview() {
     await btn('订阅管理').click()
     const plans = page.locator('.plan-grid .plan')
     await plans.nth(3).waitFor()
-    for (const [width,columns] of [[1500,3],[1000,2],[680,1]]) {
+    for (const [width,columns] of [[1500,2],[1000,2],[680,1]]) {
       await page.setViewportSize({width,height:760})
       await page.waitForTimeout(350)
       assert.equal(await plans.evaluateAll(cards=>new Set(cards.map(c=>c.offsetLeft)).size),columns)
       assert.ok(await plans.evaluateAll(cards=>cards.every(c=>c.scrollWidth<=c.clientWidth)))
-      if (columns===3) await capture('subscription-grid')
+      if (width===1500) await capture('subscription-grid')
     }
     await page.evaluate(()=>{
       window.movedPlans = []

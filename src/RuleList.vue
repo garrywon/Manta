@@ -65,11 +65,15 @@ watch(plan, async (item, old, onCleanup) => {
     v-model:index="index" :size="size" :count="filtered.length" :unit="tr('条规则')" :scrolled="scrolled"
     :filtered="!!(kind || chosen)" @clear="kind=chosen=''" @top="emit('top',$event)">
     <label>{{ tr('订阅') }}<select :aria-label="tr('查看订阅规则')" :value="plan?.id" @change="chosen=$event.target.value">
-      <option v-for="s in items" :key="s.id" :value="s.id">{{ s.name }}</option>
+      <div class="picker-scroll">
+        <option v-for="s in items" :key="s.id" :value="s.id">{{ s.name }}</option>
+      </div>
     </select></label>
     <label>{{ tr('规则类型') }}<select :aria-label="tr('规则类型')" v-model="kind">
-      <option value="">{{ tr('全部类型') }}</option>
-      <option v-for="type in types" :key="type">{{ type }}</option>
+      <div class="picker-scroll">
+        <option value="">{{ tr('全部类型') }}</option>
+        <option v-for="type in types" :key="type">{{ type }}</option>
+      </div>
     </select></label>
   </ListDock>
   <div v-if="!plan" class="blank"><ListFilter/><p>{{ tr('暂无订阅') }}</p><button class="refresh" @click="emit('import')">{{ tr('去导入订阅') }}</button></div>

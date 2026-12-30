@@ -26,7 +26,7 @@ function snapshot(raw, previous, time = Date.now()) {
   return { upload, download, up, down, time, history, connections, memory:bytes(raw.memory) }
 }
 
-function monitor(core, emit, lightweight = () => false) {
+function monitor(core, emit, lightweight = () => false, onSkippedPoll) {
   let current, stopped = false, pending, last = 0
   async function poll() {
     if (pending || stopped) return
@@ -43,6 +43,7 @@ function monitor(core, emit, lightweight = () => false) {
   }
   const timer = setInterval(() => {
     if (!lightweight() || Date.now() - last >= 4900) void poll()
+    else onSkippedPoll?.()
   }, 1000)
   timer.unref()
   poll()

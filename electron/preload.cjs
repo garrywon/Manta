@@ -1,4 +1,12 @@
 const { contextBridge, ipcRenderer } = require('electron')
+contextBridge.exposeInMainWorld('desktopTraffic', {
+  update: data => ipcRenderer.send('desktop-traffic:update', data),
+  listen: callback => {
+    const listener = (_event, ...args) => callback(...args)
+    ipcRenderer.on('desktop-traffic:event', listener)
+    return () => ipcRenderer.removeListener('desktop-traffic:event', listener)
+  }
+})
 contextBridge.exposeInMainWorld('windowControls', {
   onNavigate: callback => {
     const listener = (_event, page) => callback(page)
@@ -6,6 +14,7 @@ contextBridge.exposeInMainWorld('windowControls', {
     return () => ipcRenderer.removeListener('tray:page', listener)
   },
   openAboutLink: destination => ipcRenderer.invoke('about:open', destination),
+  drag: phase => ipcRenderer.send('window:drag', phase),
   minimize: () => ipcRenderer.send('window:action', 'minimize'),
   toggleMaximize: () => ipcRenderer.send('window:action', 'toggle-maximize'),
   close: () => ipcRenderer.send('window:action', 'close'),

@@ -4,6 +4,7 @@ import { ref } from 'vue'
 import { X } from 'lucide-vue-next'
 import { author, homepage, productName, version } from '../package.json'
 
+defineProps({proxy:String})
 const dialog = ref()
 const failed = ref(false)
 async function follow(event, destination) {
@@ -19,10 +20,10 @@ async function follow(event, destination) {
 </script>
 
 <template>
-  <h1><button class="brand" :title="tr('关于 Manta')" :aria-label="tr('关于 Manta')" aria-haspopup="dialog"
-    @click="dialog.showModal()">{{ productName }}</button></h1>
+  <h1><button class="brand" :data-proxy="proxy" :title="tr('关于 Manta')" :aria-label="tr('关于 Manta')" aria-haspopup="dialog"
+    @click="dialog.showModal()">{{ productName }}<Transition name="suffix"><span v-if="proxy==='tun'" aria-hidden="true">·TUN</span></Transition></button></h1>
   <Teleport to="body">
-    <dialog class="about" ref="dialog" :aria-label="tr('关于 Manta')" closedby="any" @close="failed=false">
+    <dialog class="about frost" ref="dialog" :aria-label="tr('关于 Manta')" closedby="any" @close="failed=false">
       <button class="icon-btn dismiss" :aria-label="tr('关闭关于窗口')" @click="dialog.close()"><X :size="16"/></button>
       <div class="logo" aria-hidden="true"></div>
       <h2>{{ productName }}</h2>
@@ -40,14 +41,14 @@ async function follow(event, destination) {
 </template>
 
 <style scoped>
-.brand { font:inherit; letter-spacing:inherit; padding:2px 4px; margin-inline:-4px; border-radius:6px }
+.brand { font:inherit; letter-spacing:inherit; padding:2px 4px; margin-inline:-4px; border-radius:6px; gap:0; transition:color .24s,background-color .14s }
+.bar .brand[data-proxy] { color:var(--proxy-color,var(--ink)) }
+.brand span { overflow:hidden; max-width:3em }
+.suffix-enter-active,.suffix-leave-active { transition:max-width .24s ease,opacity .18s,transform .24s ease }
+.brand .suffix-enter-from,.brand .suffix-leave-to { opacity:0; max-width:0; transform:translateX(-6px) }
 .about {
   width:400px; max-width:calc(100vw - 40px); max-height:calc(100dvh - 32px);
   padding:30px 26px 24px; text-align:center; border-radius:18px;
-  background:light-dark(#ffffffaf,#262626bd); color:var(--ink);
-  border:1px solid light-dark(#ffffff80,#ffffff20);
-  box-shadow:0 20px 65px #0002,0 4px 14px #0000000a;
-  backdrop-filter:blur(18px) saturate(135%);
 }
 .about::backdrop { background:light-dark(#10131b38,#0006); backdrop-filter:blur(6px) }
 /* Keep both layers in the top layer until the native dialog finishes fading out. */

@@ -21,11 +21,12 @@ RestartApplications=no
 Name: "desktopicon"; Description: "创建桌面快捷方式"; Flags: unchecked
 
 [Files]
+Source: "{#PrepareUpgrade}"; Flags: dontcopy
 Source: "{#Stage}\*"; DestDir: "{app}"; Flags: ignoreversion recursesubdirs createallsubdirs
 
 [Icons]
 Name: "{userprograms}\Manta"; Filename: "{app}\Manta.exe"; AppUserModelID: "Manta.Desktop"
-Name: "{userdesktop}\Manta"; Filename: "{app}\Manta.exe"; Tasks: desktopicon; AppUserModelID: "Manta.Desktop"
+Name: "{userdesktop}\Manta"; Filename: "{app}\Manta.exe"; IconFilename: "{app}\resources\app\electron\assets\manta.ico"; Tasks: desktopicon; AppUserModelID: "Manta.Desktop"
 
 [Run]
 Filename: "{app}\Manta.exe"; Description: "启动 Manta"; Flags: nowait postinstall skipifsilent unchecked
@@ -89,3 +90,39 @@ WizardUninstalling=正在卸载
 UninstallStatusLabel=正在卸载 %1，请稍候。
 StatusUninstalling=正在卸载 %1...
 UninstalledAll=已成功卸载 %1。
+
+[Code]
+function CloseManta(const Dir: String): String;
+var
+  Code: Integer;
+begin
+  Result := '';
+  if not FileExists(AddBackslash(Dir) + 'Manta.exe') then Exit;
+  Log('Preparing Manta upgrade in ' + Dir);
+  if not FileExists(ExpandConstant('{tmp}\prepare-upgrade.exe')) then
+    ExtractTemporaryFile('prepare-upgrade.exe');
+  if not Exec(ExpandConstant('{tmp}\prepare-upgrade.exe'), '"' + RemoveBackslashUnlessRoot(Dir) + '"',
+              ExpandConstant('{tmp}'), SW_HIDE, ewWaitUntilTerminated, Code) then
+    Result := '无法启动升级检查。请关闭 Manta 后重试。'
+  else if Code = 1 then
+    Result := '旧版 Manta 尚未退出，或安装文件仍被占用。请在系统托盘中退出 Manta，等待代理关闭后重试。'
+  else if Code = 3 then
+    Result := '无法写入安装目录。请检查目录权限，或选择当前用户可写入的目录。'
+  else if Code <> 0 then
+    Result := '无法确认旧版 Manta 已安全退出。请从系统托盘退出 Manta 后重试。';
+  Log('Manta upgrade check returned ' + IntToStr(Code));
+end;
+
+function PrepareToInstall(var NeedsRestart: Boolean): String;
+var
+  PreviousDir, TargetDir: String;
+begin
+  Result := '';
+  TargetDir := ExpandConstant('{app}');
+  WizardForm.PreparingLabel.Caption := '正在检查旧版本，等待 Manta 关闭代理并退出…';
+  if RegQueryStringValue(HKCU, 'Software\Microsoft\Windows\CurrentVersion\Uninstall\Manta.Desktop_is1',
+      'Inno Setup: App Path', PreviousDir) and (PreviousDir <> '') and
+      (CompareText(PreviousDir, TargetDir) <> 0) then
+    Result := CloseManta(PreviousDir);
+  if Result = '' then Result := CloseManta(TargetDir);
+end;

@@ -46,14 +46,15 @@ function windowsProxy(directory, shell) {
       if (!lease) return
       const token = lease
       token.stopping = true
-      token.child.stdin.end()
+      // Wake the helper's one-byte read even if an inherited handle delays EOF.
+      if (!token.child.stdin.writableEnded) token.child.stdin.end('1')
       const code = await token.done
       if (code !== 0 && code !== 3) throw Error('Could not restore')
       return code
     },
-    async recover() {
+    async recover({automatic=false} = {}) {
       if (!this.pending) return
-      const child = run('Restore')
+      const child = run('Restore', automatic ? ['-Automatic'] : [])
       child.stdin.end()
       const code = await new Promise((resolve, reject) => {
         child.once('error', reject)

@@ -1,7 +1,7 @@
 <script setup>
 import { tr } from './i18n.js'
 import { Globe2, LoaderCircle } from 'lucide-vue-next'
-import { displayNodeName } from './regions.mjs'
+import { displayNodeName, nodeLabel } from './regions.mjs'
 import LatencyTag from './LatencyTag.vue'
 
 import { flag } from './flags.js'
@@ -18,8 +18,8 @@ const pending = n => props.testing.includes(n.key) && !(n.key in props.delays)
   <div class="node-list">
     <section v-for="(n,i) in nodes" :key="n.key || i" class="node-card" :class="{ chosen: active(n) }">
       <button class="pick" :disabled="disabled || !n.key || active(n)"
-        :aria-label="tr('选择节点 ') + n.name" :aria-pressed="active(n)"
-        :title="[n.name, n.source, n.server + ':' + n.port].join(' · ')" @click="emit('select', n.key)">
+        :aria-label="tr('选择节点 ') + nodeLabel(n.name)" :aria-pressed="active(n)"
+        :title="[nodeLabel(n.name), n.source, n.server].join(' · ')" @click="emit('select', n.key)">
         <span class="heading">
           <LoaderCircle v-if="switching && switching === n.key" class="spin" :size="16" />
           <img v-else-if="n.region" :src="flag(n.region.code)" :alt="n.region.label" width="22" height="16" />
@@ -29,7 +29,7 @@ const pending = n => props.testing.includes(n.key) && !(n.key in props.delays)
         <span class="protocol">{{ n.protocol }}<template v-if="grouped"> · {{ n.source }}</template></span>
       </button>
       <button class="delay" :disabled="!available || !n.key || !!testing.length"
-        :aria-label="tr('测试延迟 ') + n.name" :title="tr('单独测试延迟，不切换线路')" @click="emit('delay',[n.key])">
+        :aria-label="tr('测试延迟 ') + nodeLabel(n.name)" :title="tr('单独测试延迟，不切换线路')" @click="emit('delay',[n.key])">
         <LoaderCircle v-if="pending(n)" class="spin" :size="13" />
         <LatencyTag v-else-if="n.key && n.key in delays" :ms="delays[n.key]"/>
         <template v-else>{{ n.key ? tr('测速') : tr('不可用') }}</template>
@@ -43,7 +43,6 @@ const pending = n => props.testing.includes(n.key) && !(n.key in props.delays)
 .node-list { display:grid; grid-template-columns:repeat(auto-fill,minmax(178px,1fr)); gap:10px }
 .node-card { position:relative; min-width:0; border:1px solid var(--line); border-radius:12px; transition:background .16s,border-color .18s }
 .node-card:has(.pick:enabled:hover) { border-color:var(--faint); background:var(--canvas) }
-.node-card.chosen { background:var(--soft); border-color:var(--ink); box-shadow:inset 0 0 0 .4px var(--ink) }
 .pick .protocol { max-width:calc(100% - 74px); white-space:nowrap; overflow:hidden; text-overflow:ellipsis }
 .pick { display:flex; flex-direction:column; align-items:stretch; justify-content:space-between; gap:8px; padding:13px 14px 11px; border-radius:inherit; width:100%; height:78px; text-align:left }
 .pick:hover:enabled { background:transparent }

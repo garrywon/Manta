@@ -1,3 +1,4 @@
+import { cards } from './appearance.js'
 import { tr } from './i18n.js'
 import { computed, onUnmounted, ref, shallowRef, watch } from 'vue'
 
@@ -11,7 +12,7 @@ export function useExitIp(state, action) {
 
   const connection = computed(() => {
     const s = state.value
-    if (!s.running || !s.port) return null
+    if (!cards.value.ip || !s.running || !s.port) return null
     const node = s.mode === 'direct' ? null : s.current?.key === 'auto' ? s.autoNode : s.current
     if (s.mode !== 'direct' && !node) return null
     return JSON.stringify([s.startedAt, s.port, s.system, s.tun, s.mode, node?.key, node?.port])

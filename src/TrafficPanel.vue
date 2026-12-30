@@ -2,6 +2,8 @@
 import { tr } from './i18n.js'
 import { computed, ref, watch } from 'vue'
 import ListDock from './ListDock.vue'
+import ConnectionTopology from './ConnectionTopology.vue'
+import { connectionView } from './appearance.js'
 import { ArrowDown, ArrowUp, Unplug, X } from 'lucide-vue-next'
 import { formatBytes } from './format.mjs'
 
@@ -10,7 +12,7 @@ const emit = defineEmits(['notify','nodes','top'])
 const query = ref('')
 const closing = ref('')
 const confirm = ref()
-const size = 50
+const size = connectionView.value === 'topology' ? 24 : 50
 const index = ref(0)
 const network = ref('')
 const process = ref('')
@@ -45,7 +47,10 @@ async function disconnect(id) {
 </script>
 
 <template>
-  <section v-if="!running" class="traffic-box blank">
+  <ConnectionTopology v-if="connectionView==='topology'" :rows="page" :unavailable="stats?.unavailable"
+    :total="rows.length" :count="matches.length" :size="size" :age="age" :closing="!!closing"
+    v-model:query="query" v-model:index="index" @disconnect="disconnect" @confirm="confirm.showModal()" />
+  <section v-else-if="!running" class="traffic-box blank">
     <p>{{ tr('开启代理后可查看活动连接。点击左下角按钮展开实时流量。') }}</p>
     <button class="primary" @click="emit('nodes')">{{ tr('选择节点') }}</button>
   </section>
@@ -57,12 +62,16 @@ async function disconnect(id) {
         :size="size" :count="matches.length" :unit="tr('条连接')" :scrolled="scrolled" :filtered="!!(network || process)"
         @top="emit('top',$event)" @clear="network=process=''">
         <label>{{ tr('协议') }}<select v-model="network" :aria-label="tr('连接协议')">
-          <option value="">{{ tr('全部协议') }}</option><option v-for="n in networks" :key="n">{{ n }}</option>
-          <option v-if="network && !networks.includes(network)">{{ network }}</option>
+          <div class="picker-scroll">
+            <option value="">{{ tr('全部协议') }}</option><option v-for="n in networks" :key="n">{{ n }}</option>
+            <option v-if="network && !networks.includes(network)">{{ network }}</option>
+          </div>
         </select></label>
         <label>{{ tr('进程') }}<select v-model="process" :aria-label="tr('连接进程')">
-          <option value="">{{ tr('全部进程') }}</option><option v-for="p in processes" :key="p">{{ p }}</option>
-          <option v-if="process && !processes.includes(process)">{{ process }}</option>
+          <div class="picker-scroll">
+            <option value="">{{ tr('全部进程') }}</option><option v-for="p in processes" :key="p">{{ p }}</option>
+            <option v-if="process && !processes.includes(process)">{{ process }}</option>
+          </div>
         </select></label>
       </ListDock>
       <button class="refresh" :disabled="!rows.length || !!closing || stats?.unavailable" @click="confirm.showModal()">
@@ -116,7 +125,7 @@ small, .blank { font-weight:400; font-size:12px; color:var(--muted) }
 .summary small { margin-top:5px }
 .volume { font-size:12px; color:var(--secondary); flex-wrap:wrap }
 .volume span { gap:4px }
-.volume span:first-child svg { color:light-dark(#1472ca,#57b4ff) }
-.volume span:last-child svg { color:light-dark(#ac6300,#ffb147) }
+.volume span:first-child svg { color:var(--traffic-down) }
+.volume span:last-child svg { color:var(--traffic-up) }
 .icon-btn:hover:enabled { color:var(--danger) }
 </style>

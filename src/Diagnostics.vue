@@ -1,4 +1,5 @@
 <script setup>
+import { cards } from './appearance.js'
 import { tr } from './i18n.js'
 import { computed, inject, onUnmounted, ref, watch } from 'vue'
 import { Earth, Eye, EyeOff, Globe2, LoaderCircle, Plus, RefreshCw, Wifi, X } from 'lucide-vue-next'
@@ -54,7 +55,7 @@ onUnmounted(()=>{ revision++ })
 </script>
 
 <template>
-  <section>
+  <section v-if="cards.sites" :class="{wide:!cards.ip}">
     <div class="cap"><Wifi/><h3>{{ tr('网站测试') }}</h3>
       <button class="icon-btn" :aria-label="tr('添加测试网站')" :title="tr('添加测试网站')" :disabled="custom.length>=8" @click="editing=!editing;invalid=false"><Plus :size="16"/></button>
       <button class="icon-btn" :aria-label="tr('测试所有网站')" :title="tr('测试所有网站')" :disabled="!available" @click="sites.forEach(check)"><RefreshCw :size="15"/></button>
@@ -75,7 +76,7 @@ onUnmounted(()=>{ revision++ })
     </div>
     <small>{{ tr('通过当前内核测试 HTTPS 响应时间') }}</small>
   </section>
-  <section>
+  <section v-if="cards.ip" :class="{wide:!cards.sites}">
     <div class="cap ip-header"><Earth/><h3>{{ tr('出口 IP') }}</h3>
       <label :title="tr('每 5 分钟自动查询')">
         <input type="checkbox" v-model="auto" :aria-label="tr('每 5 分钟自动查询')" :disabled="!ready && !auto"/>

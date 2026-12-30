@@ -96,3 +96,14 @@ test('region icons work with adjacent route codes, emojis, aliases and unknown n
     .map(name=>identify(name)?.code)
   assert.deepEqual(regions,['hk','hk','jp','jp','us','us','tw',undefined])
 })
+
+test('中国台湾 uses a consistent display label without merging region filters', async () => {
+  const {identify,displayNodeName,nodeLabel} = await import('../src/regions.mjs')
+  for (const alias of ['台湾','台灣','臺灣','中国台湾','中國臺灣','🇹🇼 台湾']) {
+    assert.deepEqual(identify(alias+'S01'),{code:'tw',label:'中国台湾'})
+    assert.equal(displayNodeName(alias+'S01'),'中国台湾S01')
+  }
+  assert.equal(nodeLabel('🇹🇼 台湾 01'),'🇨🇳 中国台湾 01')
+  assert.equal(identify('中国大陆 01').code,'cn')
+  assert.equal(nodeLabel('🇭🇰 香港 01'),'🇭🇰 香港 01')
+})

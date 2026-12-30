@@ -1,5 +1,6 @@
 const { tr } = require('./language.cjs')
 const { validate } = require('./config.mjs')
+const { nodeLabel } = require('../src/regions.mjs')
 
 // Native menus interpret ampersands as keyboard mnemonics.
 const label = text => text.replace(/[\u0000-\u001f]/g, ' ').replaceAll('&', '&&')
@@ -45,7 +46,7 @@ function vpnMenu(state, views, run, automatic = false) {
     const nodes = view.nodes.filter(node => node.key)
     if (!nodes.length) continue
     const entries = nodes.map(node => ({
-      label: label(node.name), type: 'checkbox', checked: state.current?.key === node.key,
+      label: label(nodeLabel(node.name)), type: 'checkbox', checked: state.current?.key === node.key,
       enabled: !state.action && state.current?.key !== node.key,
       click: () => run('select', node.key)
     }))
@@ -63,7 +64,7 @@ function vpnMenu(state, views, run, automatic = false) {
     { label: tr('系统代理'), type:'checkbox', checked:!!state.system,
       enabled: !state.action && !state.tun && (state.system || (canStartProxy(state, views) && !state.pending)),
       click: () => run(state.system ? 'disable' : 'enable') },
-    { label: state.current ? tr('切换节点 · ') + label(state.autoNode?.name || (state.current.key==='auto' ? tr('自动选择') : state.current.name)) : tr('切换节点'),
+    { label: state.current ? tr('切换节点 · ') + label(nodeLabel(state.autoNode?.name || (state.current.key==='auto' ? tr('自动选择') : state.current.name))) : tr('切换节点'),
       enabled: sources.length > 0 && !state.action,
       submenu: menu }
   ]

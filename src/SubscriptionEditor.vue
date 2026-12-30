@@ -37,8 +37,10 @@ async function save() {
       <fieldset :disabled="saving">
         <div class="pair">
           <label>{{ tr('类型') }}<select v-model="form.type" :aria-label="tr('类型')">
-            <option value="remote">{{ tr('Remote · 远程') }}</option>
-            <option value="local">{{ tr('Local · 本地') }}</option>
+            <div class="picker-scroll">
+              <option value="remote">{{ tr('Remote · 远程') }}</option>
+              <option value="local">{{ tr('Local · 本地') }}</option>
+            </div>
           </select></label>
           <label>{{ tr('名称') }}<input v-model="form.name" maxlength="48" required /></label>
         </div>

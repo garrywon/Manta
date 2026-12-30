@@ -17,7 +17,7 @@ const aliases = {
 const names = new Map()
 for (const { code, name, capital, iso } of countries) {
   if (!iso) continue
-  const label = ({hk:'香港', mo:'澳门', tw:'台湾'})[code] || display.of(code.toUpperCase())
+  const label = ({hk:'香港', mo:'澳门', tw:'中国台湾'})[code] || display.of(code.toUpperCase())
   regions.set(code, { code, label })
   for (const alias of [label, name, capital, ...(aliases[code] || '').split('|')]) {
     if (alias && alias.length > 1) names.set(alias.toLowerCase(), code)
@@ -40,6 +40,12 @@ export function identify(name) {
   if (code) return regions.get(code)
 }
 
+// Format only the displayed text, keeping subscription names and node keys intact.
+export function nodeLabel(name = '') {
+  return name.replaceAll('🇹🇼', '🇨🇳').replace(/(?:中[国國])?[台臺][湾灣]/gu, '中国台湾')
+}
+
 export function displayNodeName(name) {
-  return name.replace(flag, '').trim() || name
+  const label = nodeLabel(name)
+  return label.replace(flag, '').trim() || label
 }

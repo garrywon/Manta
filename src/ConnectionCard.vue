@@ -31,7 +31,6 @@ const heading = computed(() => {
   return method.value === 'tun' ? tr('TUN 未开启') : tr('系统代理未开启')
 })
 const localOnly = computed(() => active.value && !props.state.tun && !props.state.system)
-const opposite = computed(() => method.value === 'tun' ? props.state.system : props.state.tun)
 const endpoint = computed(() => {
   if (active.value) return {value:'127.0.0.1:' + props.state.port}
   if (props.state.preferredPort) return {value:'127.0.0.1:' + props.state.preferredPort}
@@ -75,12 +74,6 @@ const endpoint = computed(() => {
         </div>
         <button v-if="localOnly && !transitioning" class="refresh" @click="emit('command','stop')" :disabled="busy">{{ tr('关闭本机代理') }}</button>
       </div>
-      <p v-if="state.pending" class="rule-info" role="status">{{ heading }}</p>
-      <p v-else-if="mode==='rule'" class="rule-info">
-        {{ state.ruleCount ? tr('局域网直连 · ') + state.ruleCount + tr(' 条订阅规则') : tr('局域网和国内地址直连，其余走代理') }}
-      </p>
-      <p v-if="state.portWarning || state.selectionWarning" class="warning">{{ tr(state.portWarning || state.selectionWarning) }}</p>
-      <p v-if="opposite" class="warning">{{ tr('请先关闭') }}{{ state.tun ? ' TUN' : tr('系统代理') }}{{ tr('，再切换连接方式。') }}</p>
     </div>
     <div class="power">
       <button v-if="state.pending" class="primary" :disabled="busy" @click="emit('command','recover')">{{ tr('恢复备份') }}</button>
@@ -126,8 +119,6 @@ const endpoint = computed(() => {
 .routing { border-top:1px solid var(--line); margin-top:12px; height:50px; padding-right:var(--space); gap:10px }
 .endpoint { gap:7px; font-size:13px; color:var(--secondary); overflow-wrap:anywhere; min-width:0 }
 .routing-modes :deep(button) { height:32px }
-.rule-info,.warning { color:var(--muted); font-size:12px; margin:0 0 9px }
-.warning { color:var(--warning) }
 @container (max-width:550px) {
   .overview { gap:6px }
   .method button,.routing-modes :deep(button) { padding-inline:7px; gap:4px }

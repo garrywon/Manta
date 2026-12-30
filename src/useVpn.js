@@ -1,5 +1,31 @@
 import { tr } from './i18n.js'
-import { computed, onMounted, onUnmounted, ref, shallowRef } from 'vue'
+import { nodeLabel } from './regions.mjs'
+import { computed, onMounted, onUnmounted, ref, shallowRef, watch } from 'vue'
+import { advanceChart } from './trafficDots.mjs'
+
+function useTrafficChart(traffic) {
+  const chart = shallowRef(null)
+  let received = 0
+  watch(traffic, (snapshot,last,cleanup)=>{
+    if (snapshot) {
+      received = Date.now()
+      chart.value = advanceChart(chart.value,snapshot,snapshot.time)
+      return
+    }
+    const tick = () => {
+      const time = last.time + Math.max(0,Date.now()-received)
+      chart.value = advanceChart(chart.value,null,time)
+    }
+    tick()
+    if (!chart.value) return
+    const timer = setInterval(()=>{
+      tick()
+      if (!chart.value) clearInterval(timer)
+    },1000)
+    cleanup(()=>clearInterval(timer))
+  })
+  return chart
+}
 
 export function useVpn(emit) {
   const api = window.vpn
@@ -10,6 +36,7 @@ export function useVpn(emit) {
   const strategySamples = ref({})
   let manualTarget
   const traffic = shallowRef(null)
+  const chart = useTrafficChart(traffic)
   const switching = ref('')
   const requesting = ref('')
   const action = computed(() => state.value.action || requesting.value)
@@ -84,7 +111,7 @@ export function useVpn(emit) {
         restart: tr('Mihomo 内核已重启。'),
         start: tr('本机代理已开启。'), stop: tr('本机代理已关闭。'),
         port: state.value.running ? tr('端口已保存，下次启动代理时生效。') : tr('代理端口已保存。'),
-        select: !state.value.running ? tr('已预选节点，开启代理后使用。') : state.value.mode === 'direct' ? tr('已选好节点，当前仍为直连。') : tr('已选择节点「') + (state.value.current.key==='auto' ? tr('自动选择') : state.value.current.name) + tr('」。'),
+        select: !state.value.running ? tr('已预选节点，开启代理后使用。') : state.value.mode === 'direct' ? tr('已选好节点，当前仍为直连。') : tr('已选择节点「') + (state.value.current.key==='auto' ? tr('自动选择') : nodeLabel(state.value.current.name)) + tr('」。'),
         tun: state.value.tun ? tr('TUN 已开启，请检查网络连接。') : tr('已关闭 TUN。'),
         tunInit: tr('TUN 授权已初始化，之后开启和关闭无需再次授权。'),
         tunClear: tr('TUN 授权已清除，下次开启需要重新初始化。'),
@@ -99,5 +126,5 @@ export function useVpn(emit) {
       if (kind === 'select') switching.value = ''
     }
   }
-  return { available: !!api, state, command, status, action, switching, testing, tested, traffic, delays, latestDelays, strategySamples }
+  return { available: !!api, state, command, status, action, switching, testing, tested, traffic, chart, delays, latestDelays, strategySamples }
 }

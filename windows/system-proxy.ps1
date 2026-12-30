@@ -2,7 +2,8 @@ param(
     [Parameter(Mandatory)][ValidateSet('Start','Restore','ValidateOnly','Inspect')][string]$Mode,
     [string]$Backup,
     [int]$Port,
-    [int]$CoreId
+    [int]$CoreId,
+    [switch]$Automatic
 )
 $ErrorActionPreference = 'Stop'
 Add-Type -AssemblyName System.Security
@@ -88,9 +89,24 @@ function Set-MantaProxy($Value) {
 function Test-MantaSame($Left,$Right) {
     return $Left.Flags -eq $Right.Flags -and $Left.Server -ceq $Right.Server
 }
-function Restore-MantaProxy($Record) {
+function Test-MantaListener([int]$Number) {
+    $network = [Net.NetworkInformation.IPGlobalProperties]::GetIPGlobalProperties()
+    foreach ($endpoint in $network.GetActiveTcpListeners()) {
+        if ($endpoint.Port -eq $Number) { return $true }
+    }
+    return $false
+}
+function Restore-MantaProxy($Record, [switch]$Automatic) {
     $now = Read-MantaProxy
     if (Test-MantaSame $now $Record.owned) {
+        if ($Automatic) {
+            # An interrupted session may have left a backup, but another
+            # instance or a different program could now be using its port.
+            if ($Record.owned.Flags -ne 3 -or $Record.owned.Server -notmatch '^127\.0\.0\.1:([0-9]{1,5})$') { throw 'Unknown proxy' }
+            $number = [int]$Matches[1]
+            if ($number -lt 1 -or $number -gt 65535 -or (Test-MantaListener $number)) { throw 'Cannot confirm stale proxy' }
+            if (!(Test-MantaSame (Read-MantaProxy) $Record.owned)) { throw 'Settings changed' }
+        }
         Set-MantaProxy $Record.original
         if (!(Test-MantaSame (Read-MantaProxy) $Record.original)) { throw 'Restore failed' }
     } elseif (!(Test-MantaSame $now $Record.original)) {
@@ -107,7 +123,7 @@ try {
     if ($Mode -eq 'Restore') {
         $data = [Security.Cryptography.ProtectedData]::Unprotect([IO.File]::ReadAllBytes($Backup), $null, $scope)
         $record = [Text.Encoding]::UTF8.GetString($data) | ConvertFrom-Json
-        exit (Restore-MantaProxy $record)
+        exit (Restore-MantaProxy $record -Automatic:$Automatic)
     }
 
     if ($Port -lt 1 -or $Port -gt 65535 -or [IO.File]::Exists($Backup)) { exit 2 }
